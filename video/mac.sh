@@ -36,8 +36,11 @@ NAME="$(basename "$RING")"; NAME="${NAME%.*}"
 case "$NAME" in
   bf009|BF-009*)                                                    # its own assembly and its own shots
     export PREPARE=set_bf009.py STORY=detail
-    if [ "$RING" = bf009 ]; then RING="$(mdfind -name BF-009.1_STL.stl 2>/dev/null | grep -i '\.stl$' | head -1)"; fi
-    [ -f "$RING" ] || { echo "Cannot find BF-009.1_STL.stl on this Mac. Run again with its path: bash video/mac.sh /path/to/BF-009.1_STL.stl $MODE"; exit 1; }
+    if [ "$RING" = bf009 ]; then
+      RING="$(find ~/Downloads ~/Desktop ~/Documents -maxdepth 3 -iname '*BF-009*.stl' 2>/dev/null | head -1 || true)"
+      [ -n "$RING" ] || RING="$( (mdfind 'kMDItemFSName == "*BF-009*"c' 2>/dev/null || true) | grep -i '\.stl$' | head -1 || true)"
+    fi
+    [ -f "$RING" ] || { echo "Cannot find BF-009.1_STL.stl. Save it in Downloads and run the same command again."; exit 1; }
     echo "Using $RING"; NAME=bf009;;
 esac
 if [ "$RING" = sample ]; then RING=$OUT/sample.stl; $PYTHON video/sample_cad_ring.py $RING; fi
