@@ -2,7 +2,7 @@
 # PNG frames -> 1080x1920 MP4 with slow cross-fades:   assemble.sh png/ film.mp4 lying:6 macro:5 ...   (shot:seconds)
 # A shot rendered with --step 2 is detected and its missing frames are interpolated.
 set -e
-DIR="$1"; OUT="$2"; shift 2; X=0.8
+DIR="$1"; OUT="$2"; shift 2; X="${FADE:-0.8}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 F="scale=1080:1920:flags=lanczos,setsar=1,format=yuv420p"
 IN=""; GRAPH=""; LAST=""; AT=0; N=0

@@ -5,7 +5,8 @@
     python video/render.py work/ out/ --shot macro --frames 0-71     # frames of a shot
 Shots: lying (turntable on black mirror), macro (close on the stone), upright (standing turntable), set (pale pedestal);
 and for rings with detail: reveal (out of the dark), glide (along the band to the head), rise (from under the head up to
-the stone), zoomin and zoomout (whole ring to stone and back), orbit (around the standing ring), finale (black mirror).
+the stone), zoomin and zoomout (whole ring to stone and back), orbit (around the standing ring), finale (black mirror);
+and the calm set, 2-5 degrees a second with a still camera: dawn, profile, crown, mirror.
 """
 import argparse
 import json
@@ -18,9 +19,10 @@ import numpy as np
 from mathutils import Euler, Matrix, Vector
 
 SHOTS = {"lying": 144, "macro": 120, "set": 120, "upright": 120,   # frames at 24 fps
-         "reveal": 114, "glide": 102, "zoomin": 132, "rise": 120, "zoomout": 132, "orbit": 120, "finale": 132}
-LYING = ("lying", "finale")
-STORY = ("reveal", "glide", "zoomin", "rise", "zoomout", "orbit", "finale")                       # shots in which the light travels too
+         "reveal": 114, "glide": 102, "zoomin": 132, "rise": 120, "zoomout": 132, "orbit": 120, "finale": 132,
+         "dawn": 168, "profile": 192, "crown": 168, "mirror": 192}
+LYING = ("lying", "finale", "mirror")
+STORY = ("reveal", "glide", "zoomin", "rise", "zoomout", "orbit", "finale", "dawn", "profile", "crown", "mirror")                       # shots in which the light travels too
 WORLD = {}   # light controls of the scene, filled by build()
 METALS = {"yellow": (1.0, 0.69, 0.31), "white": (0.86, 0.86, 0.87), "rose": (1.0, 0.62, 0.48)}
 STONES = {"diamond": (1, 1, 1), "pink": (1.0, 0.50, 0.62), "sapphire": (0.16, 0.30, 0.95), "emerald": (0.15, 0.80, 0.42)}
@@ -198,7 +200,10 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     tex2, bg2, both = (nt.nodes.new(k) for k in ("ShaderNodeTexEnvironment", "ShaderNodeBackground", "ShaderNodeMixShader"))
     tex2.image = studio(shot != "set", True)
     nt.links.new(tex2.outputs[0], bg2.inputs[0])
-    WORLD.update(sweep=sweep, metal=bg, stone=bg2)
+    twinkle = nt.nodes.new("ShaderNodeMapping")
+    nt.links.new(coord.outputs["Generated"], twinkle.inputs[0])
+    nt.links.new(twinkle.outputs[0], tex2.inputs[0])
+    WORLD.update(twinkle=twinkle, sweep=sweep, metal=bg, stone=bg2)
     black, mix, path = (nt.nodes.new(k) for k in ("ShaderNodeBackground", "ShaderNodeMixShader", "ShaderNodeLightPath"))
     black.inputs[0].default_value = (0, 0, 0, 1)                    # the camera itself never sees the studio
     nt.links.new(path.outputs["Is Camera Ray"], mix.inputs[0])
@@ -345,6 +350,8 @@ def pose(shot, t, root, stone, cam):
         WORLD["metal"].inputs[1].default_value = metal
         WORLD["stone"].inputs[1].default_value = stone
 
+    if shot in ("dawn", "profile", "crown", "mirror"):               # a slow ring would sparkle little: let its lights drift
+        WORLD["twinkle"].inputs["Rotation"].default_value[2] = turn(-14, 14)
     if shot == "reveal":
         # out of the dark: the ring barely moves, the light finds it - first the stone, then the metal
         root.rotation_euler = Euler((0, 0, turn(38, 24)))
@@ -362,6 +369,30 @@ def pose(shot, t, root, stone, cam):
         late = soft((t - 0.35) / 0.65)
         look = f + Vector((mix(0, -3.0, late), 0, mix(-0.8, 3.4, late)))
         aim(cam, orbit(look, mix(31, 40, late), 34, mix(-14, 10, t)), look, 100, f + Vector((0, 0, mix(0, 1.5, late))), 170)
+    elif shot == "dawn":
+        # the calm set: the camera stays put, the ring turns almost imperceptibly, and the light does the moving
+        root.rotation_euler = Euler((0, 0, turn(32, 16)))
+        light(mix(-60, 4, soft(t / 0.9)), soft((t - 0.08) / 0.45), soft(t / 0.32))
+        look = far((0, 0, 12.0))
+        aim(cam, orbit(look, 94 * k, 22), look, 86, root.matrix_world @ Vector(root["focus"]), 700)
+    elif shot == "profile":
+        root.rotation_euler = Euler((0, 0, turn(86, 52)))
+        light(mix(-20, 14, t))
+        look = far((0, 0, 12.0))
+        aim(cam, orbit(look, 94 * k, 17), look, 86, root.matrix_world @ Vector(root["focus"]), 800)
+    elif shot == "crown":
+        root.rotation_euler = Euler((0, 0, turn(36, 52)))
+        light(mix(-16, 14, t))
+        bpy.context.view_layer.update()
+        f = centre()
+        look = f + Vector((0, 0, -1.7 * m))
+        aim(cam, orbit(look, 41 * m, mix(23, 31, t)), look, 100, f + Vector((0, -1.8 * m, 0.2 * m)), 260)
+    elif shot == "mirror":
+        root.rotation_euler = Euler((math.radians(-5), 0, turn(-24, 6)))
+        root.location.z = z
+        light(mix(18, -8, t))
+        look = far((0, 0, 0.8))
+        aim(cam, orbit(look, 94 * k, 16), look, 82, far((0, -9, 3)), 900)
     elif shot in ("zoomin", "zoomout"):
         # whole ring <-> centre stone; the distance changes by equal ratios, so the speed feels constant all the way
         into = shot == "zoomin"

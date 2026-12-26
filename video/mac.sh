@@ -35,7 +35,7 @@ RING="$1"; MODE="${2:-draft}"; shift $(( $# < 2 ? $# : 2 ))
 NAME="$(basename "$RING")"; NAME="${NAME%.*}"
 case "$NAME" in
   bf009|BF-009*)                                                    # its own assembly and its own shots
-    export PREPARE=set_bf009.py STORY=detail
+    export PREPARE=set_bf009.py STORY="${STORY:-calm}"
     if [ "$RING" = bf009 ]; then
       RING="$(find ~/Downloads ~/Desktop ~/Documents -maxdepth 3 -iname '*BF-009*.stl' 2>/dev/null | head -1 || true)"
       [ -n "$RING" ] || RING="$( (mdfind 'kMDItemFSName == "*BF-009*"c' 2>/dev/null || true) | grep -i '\.stl$' | head -1 || true)"
@@ -46,4 +46,4 @@ esac
 if [ "$RING" = sample ]; then RING=$OUT/sample.stl; $PYTHON video/sample_cad_ring.py $RING; fi
 AWAKE=""; command -v caffeinate >/dev/null && AWAKE="caffeinate -i"
 $AWAKE video/film.sh "$RING" "$OUT/$NAME" "$MODE" --gpu "$@"
-if [ "$(uname)" = Darwin ]; then open "$OUT/$NAME/film-$MODE.mp4"; fi
+if [ "$(uname)" = Darwin ]; then open "$OUT/$NAME/film-${STORY:+$STORY-}$MODE.mp4"; fi

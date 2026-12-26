@@ -7,7 +7,8 @@ import time
 
 NAMES = {"lying": "black mirror", "macro": "close-up", "set": "pedestal", "upright": "standing",
          "reveal": "out of the dark", "glide": "along the branch", "rise": "up to the stone", "finale": "finale",
-         "zoomin": "zoom in", "zoomout": "zoom out", "orbit": "around the ring"}
+         "zoomin": "zoom in", "zoomout": "zoom out", "orbit": "around the ring",
+         "dawn": "first light", "profile": "profile", "crown": "close-up", "mirror": "black mirror"}
 
 
 def clock(sec):
