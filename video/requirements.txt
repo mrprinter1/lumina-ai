@@ -1,2 +1,3 @@
 bpy>=5.3
 OpenEXR
+rhino3dm

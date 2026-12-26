@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Ring file (STL, OBJ, GLB, PLY, 3MF) -> render-ready PLYs for render.py: ring.ply (mm, finger axis Z, head +Y) and stone.ply.
+"""Ring file (3DM, STL, OBJ, GLB, PLY, 3MF) -> render-ready PLYs for render.py: ring.ply (mm, finger axis Z, head +Y) and stone.ply.
 
-    python video/prepare_ring.py ring.stl work/ [--stones stones.stl] [--inner-diameter 17.19]
+    python video/prepare_ring.py ring.3dm work/ [--stones stones.stl] [--inner-diameter 17.19]
 
 Stones that are separate bodies in the file are recognised and kept; if there are none, a round brilliant is seated
 between the prongs. Generated models are low-pass filtered to hide voxel terraces that polished metal would show.
@@ -110,6 +110,44 @@ def same_move(before, after, other):
     return out
 
 
+def write_info(out, metal, stones, inner):
+    info = {"inner_mm": round(inner, 2), "ring_bounds": metal.round(2).tolist(), "stones": 0}
+    if stones:
+        trimesh.util.concatenate(stones).export(os.path.join(out, "stone.ply"))
+        main_stone = max(stones, key=lambda b: b.volume)
+        info.update(stones=len(stones), main_stone_mm=main_stone.extents.round(2).tolist(),
+                    main_stone_bounds=main_stone.bounds.tolist())
+    json.dump(info, open(os.path.join(out, "info.json"), "w"), indent=1)
+    print(info)
+
+
+def from_rhino(path, out):
+    """Rhino files need no guessing or repair: exact normals, real stones, true size. Only turn them our way."""
+    import read_3dm
+    v, n, f, stones = read_3dm.load(path)
+    radius = [np.hypot(*np.delete(v, k, 1).T).min() for k in range(3)]     # the finger hole is empty around its axis
+    k = int(np.argmax(radius))
+    if radius[k] < 5:
+        sys.exit("No finger hole around the origin of this file; export the ring as STL and try that.")
+    turn = np.eye(4)
+    turn[:3, :3] = {0: [[0, 1, 0], [0, 0, 1], [1, 0, 0]], 1: [[1, 0, 0], [0, 0, 1], [0, -1, 0]], 2: np.eye(3)}[k]
+    v = trimesh.transform_points(v, turn)
+    for s in stones:
+        s.apply_transform(turn)
+    head = max(stones, key=lambda b: b.volume).centroid if stones else v[np.argmax(np.hypot(v[:, 0], v[:, 1]))]
+    spin = trimesh.transformations.rotation_matrix(np.pi / 2 - np.arctan2(head[1], head[0]), [0, 0, 1])
+    v = trimesh.transform_points(v, spin)
+    centre = (v.min(0) + v.max(0)) / 2
+    v -= centre
+    n = n @ (spin @ turn)[:3, :3].T
+    for s in stones:
+        s.apply_transform(spin)
+        s.apply_translation(-centre)
+    trimesh.Trimesh(v, f, process=False).export(os.path.join(out, "ring.ply"), vertex_normal=False)
+    np.save(os.path.join(out, "normals.npy"), n.astype(np.float32))
+    write_info(out, np.array([v.min(0), v.max(0)]), stones, 2 * radius[k])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("ring")
@@ -121,6 +159,8 @@ def main():
     ap.add_argument("--smooth", type=float, help="wavelength to remove, mm. Default: 1.2 for generated models, 0 for CAD")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
+    if a.ring.lower().endswith(".3dm"):
+        return from_rhino(a.ring, a.out)
 
     m, stones = load_cad(a.ring, a.stones)
     if m is not None:
@@ -159,15 +199,7 @@ def main():
         cx, cz = np.mean([[x, z] for _, x, z in prongs], axis=0)
         stones = round_brilliant(a.stone_diameter or round(2 * (reach - 0.05), 2))   # girdle in the middle of the prongs
         stones.apply_translation([cx, top + 0.05 - stones.bounds[1, 1], cz])          # table just above the prong tips
-    info = {"inner_mm": round(want, 2), "ring_bounds": m.bounds.round(2).tolist(), "stones": 0}
-    if stones is not None:
-        stones.export(os.path.join(a.out, "stone.ply"))
-        parts = stones.split()
-        main_stone = max(parts, key=lambda b: b.volume)
-        info.update(stones=len(parts), main_stone_mm=main_stone.extents.round(2).tolist(),
-                    main_stone_bounds=main_stone.bounds.tolist())
-    json.dump(info, open(os.path.join(a.out, "info.json"), "w"), indent=1)
-    print(info)
+    write_info(a.out, m.bounds, list(stones.split()) if stones is not None else [], want)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import sys
 
 import numpy as np
 import trimesh
+from scipy.interpolate import CubicSpline
 
 from prepare_ring import round_brilliant
 
@@ -67,15 +68,18 @@ def torus(y, major, minor):
 def ring():
     girdle = INNER + 4.05
     rs = STONE / 2
-    prong_r = lambda y: 1.25 + (y - INNER - 0.9) / (girdle - INNER - 0.9) * (rs + 0.16 - 1.25)
+    base = INNER + 0.75
+    # one smooth curve per prong: out of the band, up beside the stone, and folding over the crown as a claw
+    knots = np.array([[0.62, base], [1.62, INNER + 1.95], [2.72, girdle - 0.95], [rs + 0.14, girdle - 0.02],
+                      [rs - 0.10, girdle + 0.52], [rs - 0.62, girdle + 0.80]])
+    s = np.r_[0, np.cumsum(np.hypot(*np.diff(knots, axis=0).T))]
+    curve = CubicSpline(s, knots)(np.linspace(0, s[-1], 110))
+    prong_r = lambda y: np.interp(y, curve[:80, 1], curve[:80, 0])
     parts = [band()]
     for d in (45, 135, 225, 315):
         u = np.array([np.cos(np.radians(d)), 0, np.sin(np.radians(d))])
-        ys = np.linspace(INNER + 0.8, girdle, 26)
-        path = [u * prong_r(y) + [0, y, 0] for y in ys]
-        for a in np.linspace(0, 1, 14)[1:]:                           # claw folding over the crown
-            path.append(u * (rs + 0.16 - 0.72 * a ** 1.7) + [0, girdle + 0.78 * a ** 0.9, 0])
-        rad = np.r_[np.linspace(0.52, 0.44, 26), np.linspace(0.44, 0.30, 13)]
+        path = [u * r + [0, y, 0] for r, y in curve]
+        rad = np.interp(np.linspace(0, 1, len(path)), [0, 0.7, 1], [0.50, 0.44, 0.29])
         parts += tube(path, rad)
     for y, t in ((INNER + 1.75, 0.34), (girdle - 0.95, 0.30)):
         parts.append(torus(y, prong_r(y) - 0.02, t))

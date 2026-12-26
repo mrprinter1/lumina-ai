@@ -1,8 +1,9 @@
 #!/bin/bash
 # One command for the Mac: installs what the film needs, checks the GPU and times real frames.
 #   bash video/mac.sh                      set up + timing test
-#   bash video/mac.sh ring.stl             + a draft film of your ring
-#   bash video/mac.sh ring.stl final --metal white
+#   bash video/mac.sh sample final --metal white      the example film, with the ring modelled in sample_cad_ring.py
+#   bash video/mac.sh ring.3dm             + a draft film of your ring
+#   bash video/mac.sh ring.3dm final --metal white
 set -e
 cd "$(dirname "$0")/.."
 VENV=.venv-video
@@ -31,6 +32,7 @@ $PYTHON -c "print('A final film (384 frames) will take about %.1f hours on this 
 [ -n "$1" ] || exit 0
 RING="$1"; MODE="${2:-draft}"; shift $(( $# < 2 ? $# : 2 ))
 NAME="$(basename "$RING")"; NAME="${NAME%.*}"
+if [ "$RING" = sample ]; then RING=$OUT/sample.stl; $PYTHON video/sample_cad_ring.py $RING; fi
 AWAKE=""; command -v caffeinate >/dev/null && AWAKE="caffeinate -i"
 $AWAKE video/film.sh "$RING" "$OUT/$NAME" "$MODE" --gpu "$@"
 if [ "$(uname)" = Darwin ]; then open "$OUT/$NAME/film-$MODE.mp4"; fi

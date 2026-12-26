@@ -104,7 +104,11 @@ def load(path, mat, smooth):
     for p in o.data.polygons:
         p.use_smooth = smooth
     if smooth:
-        o.data.set_sharp_from_angle(angle=math.radians(40))         # keep the crisp edges of CAD models
+        exact = os.path.join(os.path.dirname(path), "normals.npy")
+        if os.path.exists(exact):                                   # Rhino: the true surface, not the triangles
+            o.data.normals_split_custom_set_from_vertices(np.load(exact))
+        else:
+            o.data.set_sharp_from_angle(angle=math.radians(40))     # keep the crisp edges of CAD models
     return o
 
 
