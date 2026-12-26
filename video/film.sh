@@ -11,8 +11,16 @@ W="$OUT/$MODE"; mkdir -p "$W"
 # In the slow macro and set shots every second frame is rendered and the rest are interpolated: tested against true
 # frames, no visible difference. In the turning shots that softens the stone, so the final renders all of them.
 if [ "$MODE" = draft ]; then Q="--size 360x640 --samples 16 --noise 0.08"; T=2; else Q="--size 1080x1920 --samples 40"; T=1; fi
-for s in "lying 143 $T" "macro 119 2" "set 119 2" "upright 119 $T"; do read -r shot last step <<< "$s"
-  "$PY" "$HERE/render.py" "$OUT/work" "$W/exr" --shot $shot --frames 0-$last --step $step $Q "$@"
-done
+render_all() {
+  for s in "lying 143 $T" "macro 119 2" "set 119 2" "upright 119 $T"; do read -r shot last step <<< "$s"
+    "$PY" "$HERE/render.py" "$OUT/work" "$W/exr" --shot $shot --frames 0-$last --step $step $Q "$@" || return 1
+  done
+}
+TOTAL=$(( 144/T + 60 + 60 + 120/T )); mkdir -p "$W/exr"
+render_all "$@" > "$W/render.log" 2>&1 &
+JOB=$!; trap 'pkill -P $JOB 2>/dev/null; kill $JOB 2>/dev/null; exit 130' INT TERM
+"$PY" "$HERE/progress.py" "$W/exr" $TOTAL $JOB
+wait $JOB || { echo "The render stopped. Last lines of $W/render.log:"; tail -15 "$W/render.log"; exit 1; }
+echo "Adding the glare and assembling the film..."
 "$PY" "$HERE/finish.py" "$W/exr" "$W/png"
 "$HERE/assemble.sh" "$W/png" "$OUT/film-$MODE.mp4"
