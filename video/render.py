@@ -13,7 +13,7 @@ import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Vector
 
-SHOTS = {"lying": 72, "macro": 60, "upright": 48, "set": 48}   # frames at 24 fps
+SHOTS = {"lying": 144, "macro": 120, "set": 120, "upright": 120}   # frames at 24 fps
 METALS = {"yellow": (1.0, 0.69, 0.31), "white": (0.86, 0.86, 0.87), "rose": (1.0, 0.62, 0.48)}
 STONES = {"diamond": (1, 1, 1), "pink": (1.0, 0.50, 0.62), "sapphire": (0.16, 0.30, 0.95), "emerald": (0.15, 0.80, 0.42)}
 
@@ -147,10 +147,6 @@ def studio(dark, for_stone, w=2048, h=1024):
     return img
 
 
-def ease(t):
-    return t * t * (3 - 2 * t)
-
-
 def build(work, shot, metal_name, stone_name, w, h, samples):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
@@ -277,21 +273,23 @@ def pose(shot, t, root, stone, cam):
     """t in 0..1 along the shot."""
     z = root["base_z"]
     centre = lambda: stone.matrix_world @ (sum((Vector(b) for b in stone.bound_box), Vector()) / 8)
+    # Slow, constant turns (4-11 degrees a second). Easing would make the middle of the turn feel rushed.
+    turn = lambda a, b: math.radians(a + (b - a) * t)
     if shot == "lying":
-        root.rotation_euler = Euler((math.radians(-5), 0, math.radians(-62 + 124 * ease(t))))
+        root.rotation_euler = Euler((math.radians(-5), 0, turn(-34, 30)))
         root.location.z = z
         aim(cam, (0, -92, 21), (0, 0, 1.0), 82, (0, -9, 3), 900)
     elif shot == "macro":
-        root.rotation_euler = Euler((0, 0, math.radians(18 + 34 * t)))
+        root.rotation_euler = Euler((0, 0, turn(24, 44)))
         bpy.context.view_layer.update()
         f = centre()
-        aim(cam, f + Vector((3, -40 + 5 * t, 25 + 4 * t)), f + Vector((0, 0, -1.6)), 118, f + Vector((0, -1.5, 1)), 150)
+        aim(cam, f + Vector((3, -40 + 3 * t, 25 + 2 * t)), f + Vector((0, 0, -1.6)), 118, f + Vector((0, -1.5, 1)), 150)
     elif shot == "upright":
-        root.rotation_euler = Euler((0, 0, math.radians(-14 + 112 * ease(t))))
+        root.rotation_euler = Euler((0, 0, turn(42, -4)))         # ends facing the camera, where the stone is brightest
         aim(cam, (0, -98, 50), (0, 0, 10.0), 78, (0, 0, 16), 900)
     else:
-        root.rotation_euler = Euler((0, 0, math.radians(-34 + 70 * t)))
-        aim(cam, (4 - 6 * t, -96 + 12 * t, 38), (0, 0, 9.5), 78, (0, -2, 18), 70)
+        root.rotation_euler = Euler((0, 0, turn(-26, 14)))
+        aim(cam, (3 - 4 * t, -94 + 6 * t, 38), (0, 0, 9.5), 78, (0, -2, 18), 70)
 
 
 def main():
@@ -303,12 +301,16 @@ def main():
     ap.add_argument("--metal", choices=METALS, default="yellow")
     ap.add_argument("--stone", choices=STONES, default="diamond")
     ap.add_argument("--size", default="1080x1920")
-    ap.add_argument("--samples", type=int, default=128)
+    ap.add_argument("--samples", type=int, default=40)
     ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--bounces", type=int, default=12)
+    ap.add_argument("--noise", type=float, default=0.05, help="adaptive sampling threshold; higher is faster")
     ap.add_argument("--gpu", action="store_true")
     a = ap.parse_args()
     w, h = map(int, a.size.split("x"))
     sc, root, stone, cam = build(a.work, a.shot, a.metal, a.stone, w, h, a.samples)
+    sc.cycles.adaptive_threshold = a.noise
+    sc.cycles.max_bounces = sc.cycles.transmission_bounces = a.bounces
     if a.gpu:
         print("device:", use_gpu(sc))
     if a.threads:
