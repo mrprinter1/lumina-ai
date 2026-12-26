@@ -5,7 +5,7 @@
     python video/render.py work/ out/ --shot macro --frames 0-71     # frames of a shot
 Shots: lying (turntable on black mirror), macro (close on the stone), upright (standing turntable), set (pale pedestal);
 and for rings with detail: reveal (out of the dark), glide (along the band to the head), rise (from under the head up to
-the stone), finale (pull back on the black mirror).
+the stone), zoomin and zoomout (whole ring to stone and back), orbit (around the standing ring), finale (black mirror).
 """
 import argparse
 import json
@@ -18,9 +18,9 @@ import numpy as np
 from mathutils import Euler, Matrix, Vector
 
 SHOTS = {"lying": 144, "macro": 120, "set": 120, "upright": 120,   # frames at 24 fps
-         "reveal": 102, "glide": 102, "rise": 102, "finale": 114}
+         "reveal": 114, "glide": 102, "zoomin": 132, "rise": 120, "zoomout": 132, "orbit": 120, "finale": 132}
 LYING = ("lying", "finale")
-STORY = ("reveal", "glide", "rise", "finale")                       # shots in which the light travels too
+STORY = ("reveal", "glide", "zoomin", "rise", "zoomout", "orbit", "finale")                       # shots in which the light travels too
 WORLD = {}   # light controls of the scene, filled by build()
 METALS = {"yellow": (1.0, 0.69, 0.31), "white": (0.86, 0.86, 0.87), "rose": (1.0, 0.62, 0.48)}
 STONES = {"diamond": (1, 1, 1), "pink": (1.0, 0.50, 0.62), "sapphire": (0.16, 0.30, 0.95), "emerald": (0.15, 0.80, 0.42)}
@@ -362,6 +362,27 @@ def pose(shot, t, root, stone, cam):
         late = soft((t - 0.35) / 0.65)
         look = f + Vector((mix(0, -3.0, late), 0, mix(-0.8, 3.4, late)))
         aim(cam, orbit(look, mix(31, 40, late), 34, mix(-14, 10, t)), look, 100, f + Vector((0, 0, mix(0, 1.5, late))), 170)
+    elif shot in ("zoomin", "zoomout"):
+        # whole ring <-> centre stone; the distance changes by equal ratios, so the speed feels constant all the way
+        into = shot == "zoomin"
+        x = soft(t) if into else 1 - soft(t)
+        x = 0.5 * x + 0.5 * (t if into else 1 - t)                  # softened, but never standing still
+        root.rotation_euler = Euler((0, 0, turn(34, 6) if into else turn(-8, -40)))
+        light(mix(-24, 14, t) if into else mix(18, -10, t))
+        bpy.context.view_layer.update()
+        f = centre()
+        whole, close = far((0, 0, 12.0)), f + Vector((0, 0, -0.5 * m))
+        look = whole.lerp(close, x ** 0.7)
+        away, near = 104 * k, (34 if into else 30) * m
+        dist = away * (near / away) ** x
+        aim(cam, orbit(look, dist, mix(17, 40, x) if into else mix(20, 60, x)), look, mix(86, 100, x),
+            f + Vector((0, -1.5 * m, 0.6 * m)), mix(700, 220, x))
+    elif shot == "orbit":
+        # around the standing ring: branch, leaves and small stones in profile, the whole ring always in frame
+        root.rotation_euler = Euler((0, 0, turn(96, 48)))
+        light(mix(-30, 20, t))
+        look = far((0, 0, 12.0))
+        aim(cam, orbit(look, mix(104, 96, t) * k, mix(10, 24, t)), look, 86, root.matrix_world @ Vector(root["focus"]), 800)
     elif shot == "rise":
         # from under the head, past the petals, up to the face of the centre stone
         root.rotation_euler = Euler((0, 0, turn(36, 60)))
@@ -371,11 +392,11 @@ def pose(shot, t, root, stone, cam):
         look = f + Vector((0, 0, mix(-3.2, -0.6, soft(t)))) * m
         aim(cam, orbit(look, mix(40, 36, t) * m, mix(-4, 52, soft(t))), look, 100, f + Vector((0, -2.2 * m * (1 - 0.6 * t), mix(-2.0, 0.8, soft(t)))), 200)
     elif shot == "finale":
-        root.rotation_euler = Euler((math.radians(-5), 0, turn(-30, -2)))
+        root.rotation_euler = Euler((math.radians(-5), 0, turn(-34, -2)))
         root.location.z = z
         light(mix(30, 0, soft(t)))
         look = far((0, mix(-6, 0, soft(t)), mix(2.2, 0.6, soft(t))))
-        aim(cam, orbit(look, mix(62, 91, soft(t)) * k, mix(20, 14, t)), look, 82, far((0, -9, 3)), mix(300, 900, t))
+        aim(cam, orbit(look, mix(72, 92, soft(t)) * k, mix(20, 14, t)), look, 82, far((0, -9, 3)), mix(300, 900, t))
     elif shot == "lying":
         root.rotation_euler = Euler((math.radians(-5), 0, turn(-34, 30)))
         root.location.z = z

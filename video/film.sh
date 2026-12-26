@@ -14,7 +14,7 @@ W="$OUT/$MODE"; mkdir -p "$W"
 if [ "$MODE" = draft ]; then Q="--size 360x640 --samples 16 --noise 0.08"; T=2; else Q="--size 1080x1920 --samples 40"; T=1; fi
 # shot:last frame:step:seconds
 if [ "$STORY" = detail ]; then     # rings with small stones and ornament
-  SHOTS="reveal:101:$T:4.25 glide:101:$T:4.25 rise:101:$T:4.25 finale:113:$T:4.75"
+  SHOTS="reveal:113:$T:4.75 orbit:119:$T:5 zoomin:131:$T:5.5 rise:119:$T:5 zoomout:131:$T:5.5 finale:131:$T:5.5"
 else
   SHOTS="lying:143:$T:6 macro:119:2:5 set:119:2:5 upright:119:$T:5"
 fi

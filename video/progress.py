@@ -6,7 +6,8 @@ import sys
 import time
 
 NAMES = {"lying": "black mirror", "macro": "close-up", "set": "pedestal", "upright": "standing",
-         "reveal": "out of the dark", "glide": "along the branch", "rise": "up to the stone", "finale": "finale"}
+         "reveal": "out of the dark", "glide": "along the branch", "rise": "up to the stone", "finale": "finale",
+         "zoomin": "zoom in", "zoomout": "zoom out", "orbit": "around the ring"}
 
 
 def clock(sec):
