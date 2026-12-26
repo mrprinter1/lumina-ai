@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Ring file (GLB/STL) -> render-ready PLYs for render.py: ring.ply (mm, finger axis Z, head +Y) and stone.ply.
+
+    python video/prepare_ring.py ring.glb work/ --inner-diameter 17.19 [--stone-diameter 5.8]
+
+The surface is low-pass filtered to hide the generator's voxel terraces, which polished metal would show.
+This copy is for pictures only; production uses the untouched STL.
+"""
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+import scipy.sparse as sp
+import trimesh
+from scipy.sparse.linalg import splu
+from scipy.spatial import ConvexHull, HalfspaceIntersection
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from app.ring import postprocess as pp  # noqa: E402
+
+
+def fair(mesh, wavelength_mm):
+    """Remove surface waves shorter than wavelength_mm: solve (I + (tL)^2) x = x0."""
+    n, e, h = len(mesh.vertices), mesh.edges_unique, mesh.edges_unique_length.mean()
+    adj = sp.coo_matrix((np.ones(len(e) * 2), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n)).tocsr()
+    lap = sp.identity(n) - sp.diags(1 / np.asarray(adj.sum(1)).ravel()) @ adj
+    t = 1 / ((2 * np.pi / wavelength_mm) ** 2 * h * h / 4)
+    # solved directly: iterative solvers stall on strong smoothing and leave grooves in the band
+    solve = splu((sp.identity(n) + t * t * (lap.T @ lap)).tocsc(), permc_spec="MMD_AT_PLUS_A", options={"SymmetricMode": True}).solve
+    out = mesh.copy()
+    out.vertices = solve(np.asarray(mesh.vertices))
+    return out
+
+
+def round_brilliant(diameter, table=0.57, crown_deg=34.5, pavilion_deg=40.8, girdle=0.03):
+    """57-facet round brilliant. Y up, girdle centred on y=0. Facets are the planes of a real cut."""
+    hc = (1 - table) * np.tan(np.radians(crown_deg))
+    hp = np.tan(np.radians(pavilion_deg))
+    g = girdle  # half thickness, in units of the radius
+    pt = lambda r, deg, y: np.array([r * np.cos(np.radians(deg)), y, r * np.sin(np.radians(deg))])
+    c22 = np.cos(np.radians(22.5))
+    planes = [(np.array([0, 1.0, 0]), g + hc)]
+
+    def through(a, b, c):
+        n = np.cross(b - a, c - a)
+        n /= np.linalg.norm(n)
+        n = n if n @ a > 0 else -n
+        planes.append((n, n @ a))
+
+    rs = table * c22 + 0.5 * (1 - table * c22)          # star facets reach half way to the girdle
+    ys = g + hc * (1 - (rs * c22 - table) / (1 - table))
+    rl = 0.22                                            # lower halves cover ~78% of the pavilion
+    yl = -g - hp * (1 - rl * c22)
+    for k in range(8):
+        a = 45 * k
+        through(pt(table, a, g + hc), pt(1, a, g), pt(rs, a + 22.5, ys))                       # bezel
+        through(pt(table, a, g + hc), pt(table, a + 45, g + hc), pt(rs, a + 22.5, ys))         # star
+        through(pt(0, 0, -g - hp), pt(1, a, -g), pt(rl, a + 22.5, yl))                         # pavilion main
+        for s in (0, 1):
+            m = a + 22.5
+            e = a + 45 * s
+            through(pt(rs, m, ys), pt(1, e, g), pt(1, m, g))                                   # upper half
+            through(pt(rl, m, yl), pt(1, e, -g), pt(1, m, -g))                                 # lower half
+    for k in range(96):
+        planes.append((pt(1, 360 * k / 96, 0), 1.0))
+    hs = np.array([[*n, -d] for n, d in planes])
+    v = HalfspaceIntersection(hs, np.zeros(3)).intersections
+    v = v[np.unique(np.round(v, 6), axis=0, return_index=True)[1]]
+    m = trimesh.Trimesh(v, ConvexHull(v).simplices, process=True)
+    m.fix_normals()
+    m.apply_scale(diameter / 2)
+    return m
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("ring")
+    ap.add_argument("out")
+    ap.add_argument("--inner-diameter", type=float, default=17.19)
+    ap.add_argument("--stone-diameter", type=float, help="mm; default: what the prongs can hold")
+    ap.add_argument("--smooth", type=float, default=1.2, help="wavelength to remove, mm (0 = keep, for CAD files)")
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+
+    m, note = pp.prepare(pp.load_mesh(a.ring))
+    print(note)
+    m = pp.align_axis_to_z(m, pp.pick_axis(m, "auto"))
+    m.apply_translation(-m.centroid)
+    m.apply_scale(a.inner_diameter / pp.inner_diameter(m))
+    m.apply_translation(-m.bounds.mean(axis=0))
+    m = pp.head_to_plus_y(m)
+    if a.smooth:
+        fine, strong = fair(m, a.smooth), fair(m, a.smooth * 3)
+        # the plain band can take three times more smoothing than the prongs and seat
+        head = np.clip((m.vertices[:, 1] - 0.45 * m.bounds[1, 1]) / (0.2 * m.bounds[1, 1]), 0, 1)[:, None]
+        head = head * head * (3 - 2 * head)
+        m.vertices = fine.vertices * head + strong.vertices * (1 - head)
+    m.export(os.path.join(a.out, "ring.ply"))
+
+    top = m.bounds[1, 1]
+    prongs = pp._slice_polys(m, top - 0.8)
+    reach = float(np.mean([np.hypot(x, z) for _, x, z in prongs]))
+    cx, cz = np.mean([[x, z] for _, x, z in prongs], axis=0)
+    d = a.stone_diameter or round(2 * (reach - 0.05), 2)    # girdle sits in the middle of the prongs
+    stone = round_brilliant(d)
+    # rotate so prongs meet the girdle between two mains, and hang the table just above the prong tips
+    stone.apply_translation([cx, top + 0.05 - stone.bounds[1, 1], cz])
+    stone.export(os.path.join(a.out, "stone.ply"))
+    info = {"prongs": len(prongs), "prong_reach_mm": round(reach, 2), "stone_mm": d, "ring_bounds": m.bounds.round(3).tolist(),
+            "stone_bounds": stone.bounds.round(3).tolist(), "stone_facets": len(np.unique(stone.face_normals.round(3), axis=0))}
+    json.dump(info, open(os.path.join(a.out, "info.json"), "w"), indent=1)
+    print(info)
+
+
+if __name__ == "__main__":
+    main()
