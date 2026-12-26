@@ -148,7 +148,8 @@ def write_info(out, metal, stones, inner):
         trimesh.util.concatenate(stones).export(os.path.join(out, "stone.ply"))
         main_stone = max(stones, key=lambda b: b.volume)
         info.update(stones=len(stones), main_stone_mm=main_stone.extents.round(2).tolist(),
-                    main_stone_bounds=main_stone.bounds.tolist())
+                    main_stone_bounds=main_stone.bounds.tolist(),
+                    stone_centres=[b.centroid.round(3).tolist() for b in stones])
     json.dump(info, open(os.path.join(out, "info.json"), "w"), indent=1)
     print(info)
 

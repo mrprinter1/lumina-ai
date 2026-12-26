@@ -3,7 +3,9 @@
 
     python video/render.py work/ out/ --shot lying --frames 0        # one still
     python video/render.py work/ out/ --shot macro --frames 0-71     # frames of a shot
-Shots: lying (turntable on black mirror), macro (close on the stone), upright (standing turntable), set (pale pedestal).
+Shots: lying (turntable on black mirror), macro (close on the stone), upright (standing turntable), set (pale pedestal);
+and for rings with detail: reveal (out of the dark), glide (along the band to the head), rise (from under the head up to
+the stone), finale (pull back on the black mirror).
 """
 import argparse
 import json
@@ -15,7 +17,11 @@ import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Vector
 
-SHOTS = {"lying": 144, "macro": 120, "set": 120, "upright": 120}   # frames at 24 fps
+SHOTS = {"lying": 144, "macro": 120, "set": 120, "upright": 120,   # frames at 24 fps
+         "reveal": 102, "glide": 102, "rise": 102, "finale": 114}
+LYING = ("lying", "finale")
+STORY = ("reveal", "glide", "rise", "finale")                       # shots in which the light travels too
+WORLD = {}   # light controls of the scene, filled by build()
 METALS = {"yellow": (1.0, 0.69, 0.31), "white": (0.86, 0.86, 0.87), "rose": (1.0, 0.62, 0.48)}
 STONES = {"diamond": (1, 1, 1), "pink": (1.0, 0.50, 0.62), "sapphire": (0.16, 0.30, 0.95), "emerald": (0.15, 0.80, 0.42)}
 
@@ -119,7 +125,17 @@ def load(path, mat, smooth):
     return o
 
 
-def studio(dark, for_stone, w=2048, h=1024):
+def image(rgb, name):
+    h, w, _ = rgb.shape
+    px = np.ones((h, w, 4), np.float32)
+    px[..., :3] = rgb
+    img = bpy.data.images.new(name, w, h, float_buffer=True, is_data=True)
+    img.pixels.foreach_set(px.ravel())
+    img.update()
+    return img
+
+
+def studio(dark, for_stone, shade=False, w=2048, h=1024):
     """Environment image. A diamond shows what surrounds it: a bright side with black flags for contrast and small
     hot lights for sparkle. For the black set the far, low side stays unlit, so the mirror floor reflects black."""
     az = (0.5 - (np.arange(w) + 0.5) / w) * 2 * np.pi                 # Blender's equirectangular convention
@@ -128,6 +144,9 @@ def studio(dark, for_stone, w=2048, h=1024):
     x, y, z = np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)
     step = lambda v, a, b: (lambda t: t * t * (3 - 2 * t))(np.clip((v - a) / (b - a), 0, 1))
     front = step(-y, -0.25, 0.35)
+    if shade:                                                        # stays put while the light travels: whatever the
+        behind = 1 - step(np.abs(np.degrees(np.arctan2(x, y))), 26, 44)  # mirror floor would show the camera stays black
+        return image(np.repeat((1 - behind * (1 - step(z, 0.80, 0.92)))[..., None], 3, 2), "shade")
     base = 0.62 * front + 0.8 * step(z, 0.6, 0.9) * (1 - front) if dark else 0.9 + 1.0 * step(z, 0.3, 0.9)
     deg = np.degrees(np.arctan2(x, -y))                              # 0 = camera side
     around = lambda c: np.abs((deg - c + 180) % 360 - 180)
@@ -152,14 +171,8 @@ def studio(dark, for_stone, w=2048, h=1024):
             v = np.array([np.cos(e) * np.sin(a), -np.cos(e) * np.cos(a), np.sin(e)])
             off = np.degrees(np.arccos(np.clip(x * v[0] + y * v[1] + z * v[2], -1, 1)))
             base += rng.uniform(250, 900) * np.exp(-(off / rng.uniform(0.55, 0.95)) ** 2)
-    px = np.ones((h, w, 4), np.float32)
     tint = (1, 1, 1) if dark else (0.93, 0.97, 1.03) if for_stone else (1, 1, 1)
-    for i in range(3):
-        px[..., i] = base * tint[i]
-    img = bpy.data.images.new("stone" if for_stone else "metal", w, h, float_buffer=True, is_data=True)
-    img.pixels.foreach_set(px.ravel())
-    img.update()
-    return img
+    return image(base[..., None] * np.array(tint), "stone" if for_stone else "metal")
 
 
 def build(work, shot, metal_name, stone_name, w, h, samples):
@@ -171,12 +184,21 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     bg = nt.nodes["Background"]
     tex = nt.nodes.new("ShaderNodeTexEnvironment")
     tex.image = studio(shot != "set", False)
-    nt.links.new(tex.outputs[0], bg.inputs[0])
+    shade, times = nt.nodes.new("ShaderNodeTexEnvironment"), nt.nodes.new("ShaderNodeVectorMath")
+    shade.image, times.operation = studio(True, False, shade=True), "MULTIPLY"
+    nt.links.new(tex.outputs[0], times.inputs[0])
+    nt.links.new((shade if shot in STORY else tex).outputs[0], times.inputs[1] if shot in STORY else bg.inputs[0])
+    if shot in STORY:
+        nt.links.new(times.outputs[0], bg.inputs[0])
+    coord, sweep = nt.nodes.new("ShaderNodeTexCoord"), nt.nodes.new("ShaderNodeMapping")   # lets the light travel
+    nt.links.new(coord.outputs["Generated"], sweep.inputs[0])
+    nt.links.new(sweep.outputs[0], tex.inputs[0])
     # Two studios at once. The stone's facets are perfectly sharp ("singular" rays) and see flags, strips and tiny
     # sparkle lights; the slightly brushed metal sees broad soft boxes only.
     tex2, bg2, both = (nt.nodes.new(k) for k in ("ShaderNodeTexEnvironment", "ShaderNodeBackground", "ShaderNodeMixShader"))
     tex2.image = studio(shot != "set", True)
     nt.links.new(tex2.outputs[0], bg2.inputs[0])
+    WORLD.update(sweep=sweep, metal=bg, stone=bg2)
     black, mix, path = (nt.nodes.new(k) for k in ("ShaderNodeBackground", "ShaderNodeMixShader", "ShaderNodeLightPath"))
     black.inputs[0].default_value = (0, 0, 0, 1)                    # the camera itself never sees the studio
     nt.links.new(path.outputs["Is Camera Ray"], mix.inputs[0])
@@ -196,13 +218,18 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     for o in parts:
         o.parent = root
     # source: finger axis Z, head +Y
+    co = np.empty(len(ring.data.vertices) * 3)
+    ring.data.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    under = co[(np.abs(co[:, 0]) < 0.4) & (co[:, 1] < 0)]
+    hole = float(under[:, 1].max()) + json.load(open(os.path.join(work, "info.json")))["inner_mm"] / 2
     stand = Matrix.Rotation(math.radians(90), 4, "X")               # head up, finger axis along Y
     lie = Matrix.Rotation(math.radians(180), 4, "Z")                # head toward the camera (-Y)
-    pose = lie if shot == "lying" else stand
+    pose = lie if shot in LYING else stand
     for o in parts:
         o.matrix_local = pose @ o.matrix_local
     bpy.context.view_layer.update()
-    if shot == "lying":
+    if shot in LYING:
         root.rotation_euler.x = math.radians(-5)
         bpy.context.view_layer.update()
     low = min((ring.matrix_world @ v.co).z for v in ring.data.vertices)
@@ -216,6 +243,7 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     root["focus"] = pose @ focus
     root["stone_size"] = max(hi[0] - lo[0], hi[2] - lo[2]) if has_stone else 6.0
     (x0, y0, _), (x1, y1, _) = info["ring_bounds"]
+    root["hole"], root["band"] = hole, hole - y0                    # centre of the finger hole, and the band's outer radius
     root["size"] = max(x1 - x0, y1 - y0) / 23.6                      # 1.0 = the ring the shots were framed on
 
     dark = shot != "set"
@@ -303,9 +331,52 @@ def pose(shot, t, root, stone, cam):
     m = max(0.75, min(1.6, root["stone_size"] / 5.8))                # macro distance follows the main stone
     centre = lambda: root.matrix_world @ Vector(root["focus"])
     far = lambda p: Vector(p) * k
-    # Slow, constant turns (4-11 degrees a second). Easing would make the middle of the turn feel rushed.
+    # Slow, constant turns (4-14 degrees a second). Easing would make the middle of the turn feel rushed.
     turn = lambda a, b: math.radians(a + (b - a) * t)
-    if shot == "lying":
+    mix = lambda a, b, x: a + (b - a) * x
+    soft = lambda x: (lambda c: c * c * (3 - 2 * c))(max(0.0, min(1.0, x)))
+
+    def orbit(target, distance, elevation, side=0.0):
+        e, a = math.radians(elevation), math.radians(side)
+        return target + distance * Vector((math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e)))
+
+    def light(sweep, metal=1.0, stone=1.0):
+        WORLD["sweep"].inputs["Rotation"].default_value[2] = math.radians(sweep)
+        WORLD["metal"].inputs[1].default_value = metal
+        WORLD["stone"].inputs[1].default_value = stone
+
+    if shot == "reveal":
+        # out of the dark: the ring barely moves, the light finds it - first the stone, then the metal
+        root.rotation_euler = Euler((0, 0, turn(38, 24)))
+        light(mix(-70, 0, soft(t / 0.8)), soft((t - 0.10) / 0.55), soft(t / 0.42))
+        look = far((0, 0, mix(17.5, 13.5, soft(t))))
+        aim(cam, orbit(look, mix(78, 96, soft(t)) * k, mix(20, 26, t)), look, 90, root.matrix_world @ Vector(root["focus"]), 700)
+    elif shot == "glide":
+        # the ring rolls like a wheel under a still, close camera: branch, small stones, and the head arriving at the end
+        # held high above the floor and turned about the centre of the finger hole
+        root.rotation_euler = Euler((0, turn(-94, -23), 0))
+        axle = Vector((0, 0, 60))
+        root.location = axle - root.rotation_euler.to_matrix() @ Vector((0, 0, root["hole"]))
+        light(mix(-18, 22, t))
+        f = axle + Vector((0, 0, root["band"]))
+        late = soft((t - 0.35) / 0.65)
+        look = f + Vector((mix(0, -3.0, late), 0, mix(-0.8, 3.4, late)))
+        aim(cam, orbit(look, mix(31, 40, late), 34, mix(-14, 10, t)), look, 100, f + Vector((0, 0, mix(0, 1.5, late))), 170)
+    elif shot == "rise":
+        # from under the head, past the petals, up to the face of the centre stone
+        root.rotation_euler = Euler((0, 0, turn(36, 60)))
+        light(mix(-20, 16, t))
+        bpy.context.view_layer.update()
+        f = centre()
+        look = f + Vector((0, 0, mix(-3.2, -0.6, soft(t)))) * m
+        aim(cam, orbit(look, mix(40, 36, t) * m, mix(-4, 52, soft(t))), look, 100, f + Vector((0, -2.2 * m * (1 - 0.6 * t), mix(-2.0, 0.8, soft(t)))), 200)
+    elif shot == "finale":
+        root.rotation_euler = Euler((math.radians(-5), 0, turn(-30, -2)))
+        root.location.z = z
+        light(mix(30, 0, soft(t)))
+        look = far((0, mix(-6, 0, soft(t)), mix(2.2, 0.6, soft(t))))
+        aim(cam, orbit(look, mix(62, 91, soft(t)) * k, mix(20, 14, t)), look, 82, far((0, -9, 3)), mix(300, 900, t))
+    elif shot == "lying":
         root.rotation_euler = Euler((math.radians(-5), 0, turn(-34, 30)))
         root.location.z = z
         aim(cam, far((0, -92, 21)), far((0, 0, 1.0)), 82, far((0, -9, 3)), 900)
