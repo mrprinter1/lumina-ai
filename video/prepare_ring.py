@@ -16,7 +16,7 @@ import numpy as np
 import scipy.sparse as sp
 import trimesh
 from scipy.sparse.linalg import splu
-from scipy.spatial import ConvexHull, HalfspaceIntersection
+from scipy.spatial import ConvexHull, HalfspaceIntersection, cKDTree
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from app.ring import postprocess as pp  # noqa: E402
@@ -73,6 +73,38 @@ def round_brilliant(diameter, table=0.57, crown_deg=34.5, pavilion_deg=40.8, gir
     m.fix_normals()
     m.apply_scale(diameter / 2)
     return m
+
+
+def polish_normals(m, k=96, crease_deg=30, seed=1):
+    """Shading normals for each triangle corner, measured from the surface around it instead of from its triangles.
+
+    CAD exports are full of needle-thin triangles whose own normals are noise; polished metal shows them as specks.
+    The shape is untouched. Neighbours across an edge sharper than crease_deg are left out, so edges stay crisp."""
+    count = int(min(1_600_000, max(300_000, m.area * 1800)))
+    pts, src = trimesh.sample.sample_surface(m, count, seed=seed)
+    nrm = m.face_normals[src]
+    tree = cKDTree(pts)
+    crease = np.cos(np.radians(crease_deg))
+    tri = m.triangles
+    height = 2 * m.area_faces / np.maximum(np.linalg.norm(tri - np.roll(tri, 1, axis=1), axis=2).max(1), 1e-12)
+    own = m.face_normals.copy()
+    thin = np.where(height < 0.03)[0]                               # these borrow the direction of the surface they lie in
+    if len(thin):
+        _, i = tree.query(m.triangles_center[thin], k=24, workers=-1)
+        agree = np.einsum("aij,akj->aik", nrm[i], nrm[i]).clip(crease, 1).sum(2)
+        same = np.einsum("aij,aj->ai", nrm[i], own[thin]) > 0
+        own[thin] = nrm[i[np.arange(len(thin)), np.where(same, agree, 0).argmax(1)]]
+    out = np.empty((len(m.faces) * 3, 3), np.float32)
+    corners = (tri * 0.999 + m.triangles_center[:, None] * 0.001).reshape(-1, 3)
+    ref = np.repeat(own, 3, axis=0)
+    for a in range(0, len(corners), 60000):
+        d, i = tree.query(corners[a:a + 60000], k=k, distance_upper_bound=0.22, workers=-1)
+        far = i == len(pts)
+        n = nrm[np.where(far, 0, i)]
+        w = np.where(far, 0, 1 - (d / 0.22).clip(0, 1) ** 2) * (np.einsum("aij,aj->ai", n, ref[a:a + 60000]) > crease)
+        v = np.einsum("ai,aij->aj", w, n) + 1e-6 * ref[a:a + 60000]
+        out[a:a + 60000] = v / np.linalg.norm(v, axis=1)[:, None]
+    return out
 
 
 def is_stone(body):
@@ -189,6 +221,8 @@ def main():
         head = head * head * (3 - 2 * head)
         m.vertices = fine.vertices * head + strong.vertices * (1 - head)
     m.export(os.path.join(a.out, "ring.ply"))
+    if not smooth:
+        np.save(os.path.join(a.out, "normals.npy"), polish_normals(m))
 
     if stones is None and not a.no_stone:
         top = m.bounds[1, 1]

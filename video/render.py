@@ -20,6 +20,9 @@ METALS = {"yellow": (1.0, 0.69, 0.31), "white": (0.86, 0.86, 0.87), "rose": (1.0
 STONES = {"diamond": (1, 1, 1), "pink": (1.0, 0.50, 0.62), "sapphire": (0.16, 0.30, 0.95), "emerald": (0.15, 0.80, 0.42)}
 
 
+SHARP = 28   # degrees; edges sharper than this stay crisp
+
+
 def node_mat(name):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
@@ -105,10 +108,14 @@ def load(path, mat, smooth):
         p.use_smooth = smooth
     if smooth:
         exact = os.path.join(os.path.dirname(path), "normals.npy")
-        if os.path.exists(exact):                                   # Rhino: the true surface, not the triangles
-            o.data.normals_split_custom_set_from_vertices(np.load(exact))
+        if os.path.exists(exact):                                   # the true surface, not the triangles
+            n = np.load(exact)                                      # per vertex (Rhino) or per triangle corner (STL)
+            if len(n) == len(o.data.vertices):
+                o.data.normals_split_custom_set_from_vertices(n)
+            else:
+                o.data.normals_split_custom_set(n)
         else:
-            o.data.set_sharp_from_angle(angle=math.radians(40))     # keep the crisp edges of CAD models
+            o.data.set_sharp_from_angle(angle=math.radians(SHARP))  # keep the crisp edges of CAD models
     return o
 
 
