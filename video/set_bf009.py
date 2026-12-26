@@ -7,6 +7,7 @@ Finished the way a setter would: peg cut flush, stones seated in their cups, pro
 import os
 import sys
 
+import bpy  # noqa: F401  (makes mathutils importable)
 import numpy as np
 import trimesh
 from mathutils import Vector

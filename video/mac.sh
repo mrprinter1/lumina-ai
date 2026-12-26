@@ -2,6 +2,7 @@
 # One command for the Mac: installs what the film needs, checks the GPU and times real frames.
 #   bash video/mac.sh                      set up + timing test
 #   bash video/mac.sh sample final --metal white      the example film, with the ring modelled in sample_cad_ring.py
+#   bash video/mac.sh bf009 draft --metal white       the BF-009.1 ring (finds its STL on the Mac)
 #   bash video/mac.sh ring.3dm             + a draft film of your ring
 #   bash video/mac.sh ring.3dm final --metal white
 set -e
@@ -27,11 +28,18 @@ if [ ! -f $OUT/test/timing.txt ]; then
   if [ "$(uname)" = Darwin ]; then open $OUT/test/png/macro_0060.png; fi
 else cat $OUT/test/timing.txt; fi
 SEC=$(tail -1 $OUT/test/timing.txt | sed 's/.* \([0-9.]*\)s$/\1/')
-$PYTHON -c "print('A final film (384 frames) will take about %.1f hours on this computer' % (384*$SEC/3600))"
+[ -n "$1" ] || $PYTHON -c "print('A final film (384 frames) will take about %.1f hours on this computer' % (384*$SEC/3600))"
 
 [ -n "$1" ] || exit 0
 RING="$1"; MODE="${2:-draft}"; shift $(( $# < 2 ? $# : 2 ))
 NAME="$(basename "$RING")"; NAME="${NAME%.*}"
+case "$NAME" in
+  bf009|BF-009*)                                                    # its own assembly and its own shots
+    export PREPARE=set_bf009.py STORY=detail
+    if [ "$RING" = bf009 ]; then RING="$(mdfind -name BF-009.1_STL.stl 2>/dev/null | grep -i '\.stl$' | head -1)"; fi
+    [ -f "$RING" ] || { echo "Cannot find BF-009.1_STL.stl on this Mac. Run again with its path: bash video/mac.sh /path/to/BF-009.1_STL.stl $MODE"; exit 1; }
+    echo "Using $RING"; NAME=bf009;;
+esac
 if [ "$RING" = sample ]; then RING=$OUT/sample.stl; $PYTHON video/sample_cad_ring.py $RING; fi
 AWAKE=""; command -v caffeinate >/dev/null && AWAKE="caffeinate -i"
 $AWAKE video/film.sh "$RING" "$OUT/$NAME" "$MODE" --gpu "$@"
