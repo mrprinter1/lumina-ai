@@ -9,3 +9,5 @@ experiments/
 __pycache__/
 .DS_Store
 data/
+.venv-video/
+films/

@@ -11,7 +11,7 @@ W="$OUT/$MODE"; mkdir -p "$W"
 # In the slow macro and set shots every second frame is rendered and the rest are interpolated: tested against true
 # frames, no visible difference. In the turning shots that softens the stone, so the final renders all of them.
 if [ "$MODE" = draft ]; then Q="--size 360x640 --samples 16 --noise 0.08"; T=2; else Q="--size 1080x1920 --samples 40"; T=1; fi
-for s in "lying 143 $T" "macro 119 2" "set 119 2" "upright 119 $T"; do set -- "$@"; read -r shot last step <<< "$s"
+for s in "lying 143 $T" "macro 119 2" "set 119 2" "upright 119 $T"; do read -r shot last step <<< "$s"
   "$PY" "$HERE/render.py" "$OUT/work" "$W/exr" --shot $shot --frames 0-$last --step $step $Q "$@"
 done
 "$PY" "$HERE/finish.py" "$W/exr" "$W/png"

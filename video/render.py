@@ -6,8 +6,10 @@
 Shots: lying (turntable on black mirror), macro (close on the stone), upright (standing turntable), set (pale pedestal).
 """
 import argparse
+import json
 import math
 import os
+import time
 
 import bpy
 import numpy as np
@@ -101,6 +103,8 @@ def load(path, mat, smooth):
     o.data.materials.append(mat)
     for p in o.data.polygons:
         p.use_smooth = smooth
+    if smooth:
+        o.data.set_sharp_from_angle(angle=math.radians(40))         # keep the crisp edges of CAD models
     return o
 
 
@@ -138,7 +142,7 @@ def studio(dark, for_stone, w=2048, h=1024):
             off = np.degrees(np.arccos(np.clip(x * v[0] + y * v[1] + z * v[2], -1, 1)))
             base += rng.uniform(250, 900) * np.exp(-(off / rng.uniform(0.55, 0.95)) ** 2)
     px = np.ones((h, w, 4), np.float32)
-    tint = (1, 1, 1) if dark else (0.93, 0.97, 1.03)
+    tint = (1, 1, 1) if dark else (0.93, 0.97, 1.03) if for_stone else (1, 1, 1)
     for i in range(3):
         px[..., i] = base * tint[i]
     img = bpy.data.images.new("stone" if for_stone else "metal", w, h, float_buffer=True, is_data=True)
@@ -175,14 +179,16 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     root = bpy.data.objects.new("jewel", None)
     sc.collection.objects.link(root)
     ring = load(os.path.join(work, "ring.ply"), metal(METALS[metal_name]), True)
-    stone = load(os.path.join(work, "stone.ply"), gem(STONES[stone_name]), False)
-    for o in (ring, stone):
+    has_stone = os.path.exists(os.path.join(work, "stone.ply"))
+    stone = load(os.path.join(work, "stone.ply"), gem(STONES[stone_name]), False) if has_stone else ring
+    parts = (ring, stone) if has_stone else (ring,)
+    for o in parts:
         o.parent = root
     # source: finger axis Z, head +Y
     stand = Matrix.Rotation(math.radians(90), 4, "X")               # head up, finger axis along Y
     lie = Matrix.Rotation(math.radians(180), 4, "Z")                # head toward the camera (-Y)
     pose = lie if shot == "lying" else stand
-    for o in (ring, stone):
+    for o in parts:
         o.matrix_local = pose @ o.matrix_local
     bpy.context.view_layer.update()
     if shot == "lying":
@@ -191,6 +197,15 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     low = min((ring.matrix_world @ v.co).z for v in ring.data.vertices)
     root.location.z = -low
     root["base_z"] = -low
+    info = json.load(open(os.path.join(work, "info.json")))
+    lo, hi = info.get("main_stone_bounds") or info["ring_bounds"]
+    focus = Vector([(p + q) / 2 for p, q in zip(lo, hi)])
+    if not has_stone:
+        focus.y = hi[1]
+    root["focus"] = pose @ focus
+    root["stone_size"] = max(hi[0] - lo[0], hi[2] - lo[2]) if has_stone else 6.0
+    (x0, y0, _), (x1, y1, _) = info["ring_bounds"]
+    root["size"] = max(x1 - x0, y1 - y0) / 23.6                      # 1.0 = the ring the shots were framed on
 
     dark = shot != "set"
     if dark:
@@ -199,7 +214,8 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     else:
         bg.inputs[1].default_value = 0.6
         bg2.inputs[1].default_value = 0.5
-        clay = surface("clay", (0.17, 0.24, 0.31), 0.7, 0.25)
+        # polished metal shows its surroundings: yellow and rose gold turn green on blue, so they get a warm set
+        clay = surface("clay", (0.17, 0.24, 0.31) if metal_name == "white" else (0.36, 0.25, 0.18), 0.7, 0.25)
         def prim(op, mat=clay, bevel=1.2, **k):
             op(**k)
             o = bpy.context.object
@@ -272,24 +288,27 @@ def aim(cam, loc, target, lens, focus, fstop):
 def pose(shot, t, root, stone, cam):
     """t in 0..1 along the shot."""
     z = root["base_z"]
-    centre = lambda: stone.matrix_world @ (sum((Vector(b) for b in stone.bound_box), Vector()) / 8)
+    k = root["size"]
+    m = max(0.75, min(1.6, root["stone_size"] / 5.8))                # macro distance follows the main stone
+    centre = lambda: root.matrix_world @ Vector(root["focus"])
+    far = lambda p: Vector(p) * k
     # Slow, constant turns (4-11 degrees a second). Easing would make the middle of the turn feel rushed.
     turn = lambda a, b: math.radians(a + (b - a) * t)
     if shot == "lying":
         root.rotation_euler = Euler((math.radians(-5), 0, turn(-34, 30)))
         root.location.z = z
-        aim(cam, (0, -92, 21), (0, 0, 1.0), 82, (0, -9, 3), 900)
+        aim(cam, far((0, -92, 21)), far((0, 0, 1.0)), 82, far((0, -9, 3)), 900)
     elif shot == "macro":
         root.rotation_euler = Euler((0, 0, turn(24, 44)))
         bpy.context.view_layer.update()
         f = centre()
-        aim(cam, f + Vector((3, -40 + 3 * t, 25 + 2 * t)), f + Vector((0, 0, -1.6)), 118, f + Vector((0, -1.5, 1)), 150)
+        aim(cam, f + Vector((3, -40 + 3 * t, 25 + 2 * t)) * m, f + Vector((0, 0, -1.6 * m)), 118, f + Vector((0, -1.5, 1)), 150)
     elif shot == "upright":
         root.rotation_euler = Euler((0, 0, turn(42, -4)))         # ends facing the camera, where the stone is brightest
-        aim(cam, (0, -98, 50), (0, 0, 10.0), 78, (0, 0, 16), 900)
+        aim(cam, far((0, -88, 50)), far((0, 0, 11.5)), 78, far((0, 0, 16)), 900)
     else:
         root.rotation_euler = Euler((0, 0, turn(-26, 14)))
-        aim(cam, (3 - 4 * t, -94 + 6 * t, 38), (0, 0, 9.5), 78, (0, -2, 18), 70)
+        aim(cam, far((3 - 4 * t, -94 + 6 * t, 38)), far((0, 0, 9.5)), 78, far((0, -2, 18)), 70)
 
 
 def main():
@@ -324,7 +343,9 @@ def main():
         pose(a.shot, f / (SHOTS[a.shot] - 1), root, stone, cam)
         sc.frame_set(f + 1)
         sc.render.filepath = path
+        start = time.time()
         bpy.ops.render.render(write_still=True)
+        print("frame %s %d %.1fs" % (a.shot, f, time.time() - start), flush=True)
 
 
 if __name__ == "__main__":
