@@ -1,4 +1,4 @@
-"""Places for the jewel, all modelled here (no downloaded assets), and camera moves that work in every one of them.
+"""Places for the jewel, all modelled here (only the hand is a downloaded sculpture, CC0), and camera moves that work in every one of them.
 
     moon      a pale moon rising behind the ring over black water, rings of ripples
     silk      wine-red satin in a swirl of folds
@@ -14,20 +14,26 @@
     pearls    a bed of black Tahitian pearls
     petals    rose petals drifting down
     sunset    the sea at the golden hour
+    worn      on the ring finger of a woman's hand (hand.py)
+    palm      resting in her open palm (hand.py)
 
 Moves, whole ring: wide (the place's own signature), turn, arc, descend, slide, wake (light comes up), focus
 Moves, close-up:   close (the place's own signature), rise (from under the head up to the stone), band (along the shoulder)
 
 A shot is called <world>-<move>, e.g. moon-wake, silk-rise. render.py picks them up like any other shot."""
 import math
+import sys
 
 import bpy
 import numpy as np
 from mathutils import Euler, Vector
 
+import hand
+
 FAR, NEAR = ("wide", "turn", "arc", "descend", "slide", "wake", "focus"), ("close", "rise", "band")
 MOVES = {**{m: 192 for m in FAR}, **{m: 168 for m in NEAR}}          # frames at 24 fps
-WORLDS = ("moon", "silk", "marble", "sun", "obsidian", "gala", "falls", "stream", "studio", "halo", "stage", "pearls", "petals", "sunset")
+WORLDS = ("moon", "silk", "marble", "sun", "obsidian", "gala", "falls", "stream", "studio", "halo", "stage", "pearls", "petals", "sunset", "worn", "palm")
+HANDS = ("worn", "palm")                                               # built and filmed by hand.py
 # the newer places have no moves of their own: wide and close stand for the two that suit them best
 SUITS = {"falls": ("slide", "rise"), "stream": ("descend", "band"), "studio": ("turn", "rise"), "halo": ("arc", "rise"),
          "stage": ("turn", "band"), "pearls": ("descend", "rise"), "petals": ("turn", "rise"), "sunset": ("arc", "band")}
@@ -38,7 +44,7 @@ BRIGHT = ("sun",)                                                    # lit all r
 VIEW = {"moon": (7.5, 30, 3, 1.6, 0.85), "silk": (28, 26, 15, 2.0, 0.90), "marble": (13, 27, 4, 2.2, 0.90),
         "sun": (15, 22, 5, 1.8, 0.75), "obsidian": (17, 24, 5, 2.0, 0.92), "gala": (9, 26, 3, 1.6, 0.90),
         "falls": (9, 24, 4, 1.9, 0.90), "stream": (19, 26, 9, 1.7, 0.90), "studio": (13, 24, 4, 1.4, 0.90), "halo": (7, 26, 3, 1.0, 0.85),
-        "stage": (9, 26, 3, 1.4, 0.90), "pearls": (24, 26, 13, 2.0, 0.92), "petals": (13, 26, 4, 1.8, 0.90), "sunset": (7, 28, 3, 1.5, 0.90)}
+        "stage": (9, 26, 3, 1.4, 0.90), "pearls": (24, 26, 13, 2.0, 0.92), "petals": (13, 26, 4, 1.8, 0.90), "sunset": (7, 28, 3, 1.5, 0.90), "worn": (44, 0, 0, 0, 0), "palm": (44, 0, 0, 0, 0)}
 LIVE = {}                                                            # what moves inside a set
 
 
@@ -46,6 +52,8 @@ def sparkle(shot):
     """Seen from above, the big flat table of the stone meets the lamps too: there they must be fewer and dimmer."""
     world, move = shot.split("-")
     count, power = SPARKLE[move]
+    if world in HANDS and move in NEAR:
+        return 26, 0.8
     return (42, 0.9) if move in FAR and (VIEW[world][0] > 18 or move == "descend") else (count, power)
 
 
@@ -856,7 +864,8 @@ def sunset():
 
 def build(shot):
     LIVE.clear()
-    scene = globals()[shot.split("-")[0]]()
+    world = shot.split("-")[0]
+    scene = getattr(hand, world)(sys.modules[__name__]) if world in HANDS else globals()[world]()
     if shot.endswith("-wake"):
         LIVE["lamps"] = dimmers()
     return scene
@@ -891,6 +900,8 @@ def aperture(cam, blur):
 
 def pose(shot, t, root, cam, aim, light, twinkle, sink):
     world, move = shot.split("-")
+    if world in HANDS:
+        return hand.pose(world, move, t, root, cam, sys.modules[__name__], aim, light, twinkle)
     k, z = root["size"], root["base_z"] - sink
     m = max(0.75, min(1.6, root["stone_size"] / 5.8))
     mix = lambda a, b, x=t: a + (b - a) * x

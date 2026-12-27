@@ -273,6 +273,7 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     root["stone_size"] = max(hi[0] - lo[0], hi[2] - lo[2]) if has_stone else 6.0
     (x0, y0, _), (x1, y1, _) = info["ring_bounds"]
     root["hole"], root["band"] = hole, hole - y0                    # centre of the finger hole, and the band's outer radius
+    root["inner"] = info["inner_mm"] / 2
     root["size"] = max(x1 - x0, y1 - y0) / 23.6                      # 1.0 = the ring the shots were framed on
 
     if place:

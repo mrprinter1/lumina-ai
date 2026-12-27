@@ -3,15 +3,15 @@
 #   video/film.sh ring.glb out/ draft   [render.py options]     quick look at pace and framing
 #   video/film.sh ring.glb out/ final   [render.py options]     1080x1920
 # Options, e.g.: --gpu --metal white --stone pink
-# STORY=detail, calm, worlds, or the name of one place in worlds.py picks other sets of shots; in one place MOVES picks
+# STORY=detail, calm, hand (on a finger, then in the palm), worlds, or the name of one place in worlds.py picks other sets of shots; in one place MOVES picks
 # the moves ("wake rise", or auto); PREPARE names a script that assembles a special file.
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"; PY="${PYTHON:-python3}"
 RING="$1"; OUT="$2"; MODE="${3:-draft}"; shift $(( $# < 3 ? $# : 3 ))
 case "$STORY" in
-  ""|detail|calm|worlds) TAG="${STORY:+$STORY-}$MODE"
+  ""|detail|calm|worlds|hand) TAG="${STORY:+$STORY-}$MODE"
     [ -z "$PLACES" ] || TAG="worlds-$(echo $PLACES | tr ' ' '-')-$MODE";;
-  moon|silk|marble|sun|obsidian|gala|falls|stream|studio|halo|stage|pearls|petals|sunset)
+  moon|silk|marble|sun|obsidian|gala|falls|stream|studio|halo|stage|pearls|petals|sunset|worn|palm)
     # MOVES=auto: a different pair of moves for every ring and place, always the same one for the same ring
     if [ "$MOVES" = auto ]; then
       MOVES="$("$PY" -c 'import sys, zlib; n = zlib.crc32(sys.argv[1].encode()); print(["wide","turn","arc","descend","slide","wake","focus"][n % 7], ["close","rise","band"][n // 7 % 3])' "$(basename "$RING") $STORY")"
@@ -20,7 +20,7 @@ case "$STORY" in
     MOVES="${MOVES:-wide close}"; TAG="$STORY"
     [ "$MOVES" = "wide close" ] || TAG="$STORY-$(echo $MOVES | tr ' ' '-')"
     TAG="$TAG-$MODE";;
-  *) echo "Unknown place: $STORY. Choose moon silk marble sun obsidian gala falls stream studio halo stage pearls petals or sunset."; exit 1;;
+  *) echo "Unknown place: $STORY. Choose moon silk marble sun obsidian gala falls stream studio halo stage pearls petals sunset worn or palm."; exit 1;;
 esac
 # every metal and stone keeps its own frames, or a second film would reuse the first one's
 METAL=yellow; STONE=diamond; PREV=""
@@ -39,9 +39,11 @@ if [ "$STORY" = detail ]; then     # rings with small stones and ornament
   SHOTS="reveal:113:$T:4.75 orbit:119:$T:5 zoomin:131:$T:5.5 rise:119:$T:5 zoomout:131:$T:5.5 finale:131:$T:5.5"
 elif [ "$STORY" = calm ]; then     # still camera, very slow turns; slow enough that every second frame can be interpolated
   SHOTS="dawn:167:2:7 profile:191:2:8 crown:167:2:7 mirror:191:2:8"; export FADE=1.2
+elif [ "$STORY" = hand ]; then     # on her finger, then in her palm
+  SHOTS="worn-wake:191:2:8 worn-close:167:2:7 palm-wide:191:2:8 palm-rise:167:2:7"; export FADE=1.2
 elif [ "$STORY" = worlds ]; then   # a tour of the places in worlds.py, or of PLACES="falls stream"
   SHOTS=""; export FADE=1.2
-  for v in ${PLACES:-moon silk marble sun obsidian gala falls stream studio halo stage pearls petals sunset}; do SHOTS="$SHOTS $v-wide:191:2:8"; done
+  for v in ${PLACES:-moon silk marble sun obsidian gala falls stream studio halo stage pearls petals sunset worn palm}; do SHOTS="$SHOTS $v-wide:191:2:8"; done
 elif [ -n "$STORY" ]; then         # one place, e.g. STORY=silk, with any moves, e.g. MOVES="wake rise"
   SHOTS=""; export FADE=1.2
   for v in $MOVES; do
