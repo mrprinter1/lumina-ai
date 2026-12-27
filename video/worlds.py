@@ -1,4 +1,4 @@
-"""Places for the jewel, all modelled here (no downloaded assets), each with its own camera moves.
+"""Places for the jewel, all modelled here (no downloaded assets), and camera moves that work in every one of them.
 
     moon      a pale moon rising behind the ring over black water, rings of ripples
     silk      wine-red satin in a swirl of folds
@@ -7,18 +7,25 @@
     obsidian  chiselled black stone veined with gold
     gala      evening lights out of focus
 
-A shot is called <world>-<move>, e.g. moon-wide, silk-close. render.py picks them up like any other shot."""
+Moves, whole ring: wide (the place's own signature), turn, arc, descend, slide, wake (light comes up), focus
+Moves, close-up:   close (the place's own signature), rise (from under the head up to the stone), band (along the shoulder)
+
+A shot is called <world>-<move>, e.g. moon-wake, silk-rise. render.py picks them up like any other shot."""
 import math
 
 import bpy
 import numpy as np
 from mathutils import Euler, Vector
 
-MOVES = {"wide": 192, "close": 168}                                 # frames at 24 fps
+FAR, NEAR = ("wide", "turn", "arc", "descend", "slide", "wake", "focus"), ("close", "rise", "band")
+MOVES = {**{m: 192 for m in FAR}, **{m: 168 for m in NEAR}}          # frames at 24 fps
 WORLDS = ("moon", "silk", "marble", "sun", "obsidian", "gala")
 SHOTS = {"%s-%s" % (w, m): n for w in WORLDS for m, n in MOVES.items()}
-SPARKLE = {"wide": (70, 3.0), "close": (34, 1.6)}                    # small lamps only the stones see: how many, how bright
+SPARKLE = {**{m: (70, 3.0) for m in FAR}, **{m: (34, 1.6) for m in NEAR}}                    # small lamps only the stones see: how many, how bright
 BRIGHT = ("sun",)                                                    # lit all round instead of from the front
+# how each place likes to be seen: camera height, how far above that a descent starts, lowest close-up, lens opening, metal
+VIEW = {"moon": (7.5, 30, 3, 1.6, 0.85), "silk": (28, 26, 15, 2.0, 0.90), "marble": (13, 27, 4, 2.2, 0.90),
+        "sun": (15, 22, 5, 1.8, 0.75), "obsidian": (17, 24, 5, 2.0, 0.92), "gala": (9, 26, 3, 1.6, 0.90)}
 LIVE = {}                                                            # what moves inside a set
 
 
@@ -398,7 +405,31 @@ def gala():
 
 def build(shot):
     LIVE.clear()
-    return globals()[shot.split("-")[0]]()
+    scene = globals()[shot.split("-")[0]]()
+    if shot.endswith("-wake"):
+        LIVE["lamps"] = dimmers()
+    return scene
+
+
+def dimmers():
+    """Everything in the set that gives light, as functions of 0..1."""
+    out = []
+    for d in bpy.data.lights:
+        out.append(lambda x, d=d, e=d.energy: setattr(d, "energy", e * x))
+    for m in bpy.data.materials:
+        for e in [q for q in (m.node_tree.nodes if m.node_tree else []) if q.type == "EMISSION"]:
+            plug = e.inputs["Strength"]
+            if plug.is_linked:
+                source = plug.links[0].from_socket
+                k = m.node_tree.nodes.new("ShaderNodeMath")
+                k.operation = "MULTIPLY"
+                m.node_tree.links.new(source, k.inputs[0])
+                m.node_tree.links.new(k.outputs[0], plug)
+                plug, base = k.inputs[1], 1.0
+            else:
+                base = plug.default_value
+            out.append(lambda x, plug=plug, base=base: setattr(plug, "default_value", base * x))
+    return out
 
 
 # ---------------------------------------------------------------- the moves
@@ -429,8 +460,73 @@ def pose(shot, t, root, cam, aim, light, twinkle, sink):
         aim(cam, loc, look, lens, focus, 1)
         aperture(cam, blur)
 
+    def alive(side=0.0, high=False):
+        """Water, moon and leaves. The moon stays behind the ring when the camera goes round, only a little slower."""
+        if world == "moon":
+            LIVE["phase"].default_value = mix(0, 2 * math.pi * (4.5 if move in FAR else 3.5))
+            next(i for i in LIVE["wind"].inputs if i.identifier == "W").default_value = mix(0, 0.5)
+            x = -500 * math.tan(math.radians(side)) * 0.8
+            LIVE["moon"].location = (x + (mix(-52, 6, glide) if move in FAR else mix(60, 20)), 500, mix(18, 96, glide) if move in FAR else 40)
+            LIVE["halo"].location.x = LIVE["moon"].location.x
+        elif world == "marble":
+            LIVE["pass"].location.x = -200
+        elif world == "sun":
+            for i, (o, face, roll, home, right) in enumerate(LIVE["fronds"]):  # leaves in a light wind
+                sway = math.radians(3.2) * math.sin(2 * math.pi * (0.75 * t + 0.27 * i))
+                o.rotation_euler = (face.to_quaternion() @ Euler((0, 0, roll + sway)).to_quaternion()).to_euler()
+                o.location = home + right * mix(-9, 9)
+
     twinkle(mix(-14, 14))
     close = move == "close"
+    if move not in ("wide", "close"):
+        height, above, low, blur, shine = VIEW[world]
+        s = -1 if world == "sun" else 1                              # there the light comes from the other side
+        if move in FAR:
+            look, dist, lens = Vector((0, 0, 10.5 * k)), 116 * k, 62
+            light(mix(-22, 14), shine, shine if world == "sun" else 1)
+            if move == "turn":                                       # nothing moves but the ring
+                f = turn(46 * s, 8 * s)
+                alive()
+                shoot(orbit(look, dist, height), look, lens, f, blur)
+            elif move == "arc":                                      # nothing moves but the camera
+                f, side = turn(26 * s, 26 * s), mix(-19, 17, glide)
+                alive(side)
+                shoot(orbit(look, dist, height, side), look, lens, f, blur)
+            elif move == "descend":                                  # from above, down to the ring
+                f = turn(34 * s, 20 * s)
+                alive()
+                shoot(orbit(look, dist, height + above * (1 - ease(t / 0.92)), mix(8, 0, glide)), look, lens, f, blur)
+            elif move == "slide":                                    # a level dolly
+                f, x = turn(24 * s, 34 * s), mix(17, -15, glide) * k
+                look.x = x * 0.25
+                alive()
+                e = math.radians(height)
+                shoot(Vector((x, -dist * math.cos(e), look.z + dist * math.sin(e))), look, lens, f, blur)
+            elif move == "wake":                                     # the stone lights up first, then the place around it
+                f = turn(32 * s, 20 * s)
+                alive()
+                light(mix(-60, 4, ease(t / 0.9)), shine * ease((t - 0.08) / 0.45), ease(t / 0.30) * (shine if world == "sun" else 1))
+                LIVE["fill"].default_value = ease((t - 0.10) / 0.60)
+                for lamp in LIVE["lamps"]:
+                    lamp(ease((t - 0.10) / 0.60))
+                shoot(orbit(look, dist, height), look, lens, f, blur)
+            else:                                                    # focus: starts as soft light, becomes a ring
+                f, pull = turn(38 * s, 24 * s), ease(t / 0.45)
+                alive()
+                shoot(orbit(look, dist, height), look, lens, f + Vector((0, -mix(40, 0, pull), 0)), mix(6.5, blur, pull))
+        else:
+            light(mix(-16, 14), min(1, shine + 0.05), 0.8 if world == "sun" else 1)
+            if move == "rise":
+                f = turn(30 * s, 50 * s)
+                alive()
+                look = f + Vector((0, 0, mix(-3.6, -0.8, glide) * m))
+                shoot(orbit(look, mix(48, 43, glide) * m, mix(low, 48, glide)), look, 88, f + Vector((0, mix(-3.0, -1.2) * m, 0)), 1.6)
+            else:                                                    # band: the shoulder first, then the head comes in
+                f = turn(84 * s, 56 * s)
+                alive()
+                look = Vector((0, 0, mix(0.52, 0.86, glide) * f.z))
+                shoot(orbit(look, 50 * m, max(low, 14)), look, 88, look + Vector((0, -mix(9.5, 4.0, glide) * k, 0)), 1.5)
+        return
     if world == "moon":
         LIVE["phase"].default_value = mix(0, 2 * math.pi * (4.5 if not close else 3.5))
         next(i for i in LIVE["wind"].inputs if i.identifier == "W").default_value = mix(0, 0.5)

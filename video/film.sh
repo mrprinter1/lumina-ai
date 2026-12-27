@@ -3,11 +3,32 @@
 #   video/film.sh ring.glb out/ draft   [render.py options]     quick look at pace and framing
 #   video/film.sh ring.glb out/ final   [render.py options]     1080x1920
 # Options, e.g.: --gpu --metal white --stone pink
-# STORY=detail, calm, worlds, or the name of one place in worlds.py picks other sets of shots; PREPARE names a script that assembles a special file.
+# STORY=detail, calm, worlds, or the name of one place in worlds.py picks other sets of shots; in one place MOVES picks
+# the moves ("wake rise", or auto); PREPARE names a script that assembles a special file.
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"; PY="${PYTHON:-python3}"
 RING="$1"; OUT="$2"; MODE="${3:-draft}"; shift $(( $# < 3 ? $# : 3 ))
-TAG="${STORY:+$STORY-}$MODE"; W="$OUT/$TAG"; mkdir -p "$W"
+case "$STORY" in
+  ""|detail|calm|worlds) TAG="${STORY:+$STORY-}$MODE";;
+  moon|silk|marble|sun|obsidian|gala)
+    # MOVES=auto: a different pair of moves for every ring and place, always the same one for the same ring
+    if [ "$MOVES" = auto ]; then
+      MOVES="$("$PY" -c 'import sys, zlib; n = zlib.crc32(sys.argv[1].encode()); print(["wide","turn","arc","descend","slide","wake","focus"][n % 7], ["close","rise","band"][n // 7 % 3])' "$(basename "$RING") $STORY")"
+      echo "Moves: $MOVES"
+    fi
+    MOVES="${MOVES:-wide close}"; TAG="$STORY"
+    [ "$MOVES" = "wide close" ] || TAG="$STORY-$(echo $MOVES | tr ' ' '-')"
+    TAG="$TAG-$MODE";;
+  *) echo "Unknown place: $STORY. Choose moon, silk, marble, sun, obsidian or gala."; exit 1;;
+esac
+# every metal and stone keeps its own frames, or a second film would reuse the first one's
+METAL=yellow; STONE=diamond; PREV=""
+for o in "$@"; do
+  case "$PREV" in --metal) METAL="$o";; --stone) STONE="$o";; esac; PREV="$o"
+done
+[ "$METAL" = white ] || TAG="$TAG-$METAL"
+[ "$STONE" = diamond ] || TAG="$TAG-$STONE"
+W="$OUT/$TAG"; mkdir -p "$W"
 [ -f "$OUT/work/stone.ply" ] || "$PY" "$HERE/${PREPARE:-prepare_ring.py}" "$RING" "$OUT/work" ${PREPARE_ARGS:-}
 # In the slow macro and set shots every second frame is rendered and the rest are interpolated: tested against true
 # frames, no visible difference. In the turning shots that softens the stone, so the final renders all of them.
@@ -19,8 +40,15 @@ elif [ "$STORY" = calm ]; then     # still camera, very slow turns; slow enough 
   SHOTS="dawn:167:2:7 profile:191:2:8 crown:167:2:7 mirror:191:2:8"; export FADE=1.2
 elif [ "$STORY" = worlds ]; then   # a tour of every place in worlds.py
   SHOTS="moon-wide:191:2:8 silk-wide:191:2:8 marble-wide:191:2:8 sun-wide:191:2:8 obsidian-wide:191:2:8 gala-wide:191:2:8"; export FADE=1.2
-elif [ -n "$STORY" ]; then         # one place, e.g. STORY=silk
-  SHOTS="$STORY-wide:191:2:8 $STORY-close:167:2:7"; export FADE=1.2
+elif [ -n "$STORY" ]; then         # one place, e.g. STORY=silk, with any moves, e.g. MOVES="wake rise"
+  SHOTS=""; export FADE=1.2
+  for v in $MOVES; do
+    case $v in
+      wide|turn|arc|descend|slide|wake|focus) SHOTS="$SHOTS $STORY-$v:191:2:8";;
+      close|rise|band) SHOTS="$SHOTS $STORY-$v:167:2:7";;
+      *) echo "Unknown move: $v. Whole ring: wide turn arc descend slide wake focus. Close-up: close rise band."; exit 1;;
+    esac
+  done
 else
   SHOTS="lying:143:$T:6 macro:119:2:5 set:119:2:5 upright:119:$T:5"
 fi
@@ -40,3 +68,4 @@ wait $JOB || { echo "The render stopped. Last lines of $W/render.log:"; tail -15
 echo "Adding the glare and assembling the film..."
 "$PY" "$HERE/finish.py" "$W/exr" "$W/png" $STARS
 "$HERE/assemble.sh" "$W/png" "$OUT/film-$TAG.mp4" $CUT
+echo "$OUT/film-$TAG.mp4" > "$OUT/latest.txt"

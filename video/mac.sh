@@ -5,6 +5,7 @@
 #   bash video/mac.sh bf009 draft --metal white       the BF-009.1 ring (finds its STL on the Mac)
 #   bash video/mac.sh ring.3dm             + a draft film of your ring
 #   bash video/mac.sh ring.3dm final --metal white
+#   STORY=moon MOVES="wake rise" bash video/mac.sh ring.3dm final --metal yellow      a place and moves from worlds.py
 set -e
 cd "$(dirname "$0")/.."
 VENV=.venv-video
@@ -46,4 +47,4 @@ esac
 if [ "$RING" = sample ]; then RING=$OUT/sample.stl; $PYTHON video/sample_cad_ring.py $RING; fi
 AWAKE=""; command -v caffeinate >/dev/null && AWAKE="caffeinate -i"
 $AWAKE video/film.sh "$RING" "$OUT/$NAME" "$MODE" --gpu "$@"
-if [ "$(uname)" = Darwin ]; then open "$OUT/$NAME/film-${STORY:+$STORY-}$MODE.mp4"; fi
+if [ "$(uname)" = Darwin ]; then open "$(cat "$OUT/$NAME/latest.txt")"; fi

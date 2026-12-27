@@ -278,6 +278,7 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     if place:
         scene = worlds.build(shot)
         fill.inputs[0].default_value = (*scene["ambient"], 1)
+        worlds.LIVE["fill"] = fill.inputs[1]
         root["sink"] = scene["sink"]
         clear_shadow(stone.data.materials[0])
     elif shot != "set":
