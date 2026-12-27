@@ -17,6 +17,7 @@ from mathutils import Euler, Vector
 MOVES = {"wide": 192, "close": 168}                                 # frames at 24 fps
 WORLDS = ("moon", "silk", "marble", "sun", "obsidian", "gala")
 SHOTS = {"%s-%s" % (w, m): n for w in WORLDS for m, n in MOVES.items()}
+SPARKLE = {"wide": (70, 3.0), "close": (34, 1.6)}                    # small lamps only the stones see: how many, how bright
 BRIGHT = ("sun",)                                                    # lit all round instead of from the front
 LIVE = {}                                                            # what moves inside a set
 
@@ -439,7 +440,7 @@ def pose(shot, t, root, cam, aim, light, twinkle, sink):
             LIVE["moon"].location = (mix(-52, 6, glide), 500, mix(18, 96, glide))
             LIVE["halo"].location.x = LIVE["moon"].location.x
             look = Vector((0, 0, 11.5 * k))
-            shoot(orbit(look, 118 * k, 5.5), look, 62, f, 1.6)
+            shoot(orbit(look, 118 * k, 7.5), look, 62, f, 1.6)
         else:
             f = turn(20, 44)
             light(mix(-16, 14), 0.9, 1)

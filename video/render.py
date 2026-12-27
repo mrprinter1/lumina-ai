@@ -152,7 +152,7 @@ def image(rgb, name):
     return img
 
 
-def studio(dark, for_stone, shade=False, w=2048, h=1024):
+def studio(dark, for_stone, shade=False, sparkle=(20, 1.0), w=2048, h=1024):
     """Environment image. A diamond shows what surrounds it: a bright side with black flags for contrast and small
     hot lights for sparkle. For the black set the far, low side stays unlit, so the mirror floor reflects black."""
     az = (0.5 - (np.arange(w) + 0.5) / w) * 2 * np.pi                 # Blender's equirectangular convention
@@ -182,12 +182,12 @@ def studio(dark, for_stone, shade=False, w=2048, h=1024):
             d = around(c)                      # tall strip boxes
             base += top * (1 - step(d, half, half + 2)) * step(z, 0.05, 0.12) * (1 - step(z, 0.8, 0.86))
         rng = np.random.default_rng(4)
-        for _ in range(20):
+        for _ in range(sparkle[0]):
             # sparkle: few, tiny, very bright and soft-edged, so a facet flashes up and fades over a few frames
             a, e = np.radians(rng.uniform(-125, 125)), np.radians(rng.uniform(8, 82))
             v = np.array([np.cos(e) * np.sin(a), -np.cos(e) * np.cos(a), np.sin(e)])
             off = np.degrees(np.arccos(np.clip(x * v[0] + y * v[1] + z * v[2], -1, 1)))
-            base += rng.uniform(250, 900) * np.exp(-(off / rng.uniform(0.55, 0.95)) ** 2)
+            base += sparkle[1] * rng.uniform(250, 900) * np.exp(-(off / rng.uniform(0.55, 0.95)) ** 2)
     tint = (1, 1, 1) if dark else (0.93, 0.97, 1.03) if for_stone else (1, 1, 1)
     return image(base[..., None] * np.array(tint), "stone" if for_stone else "metal")
 
@@ -215,7 +215,8 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     # Two studios at once. The stone's facets are perfectly sharp ("singular" rays) and see flags, strips and tiny
     # sparkle lights; the slightly brushed metal sees broad soft boxes only.
     tex2, bg2, both = (nt.nodes.new(k) for k in ("ShaderNodeTexEnvironment", "ShaderNodeBackground", "ShaderNodeMixShader"))
-    tex2.image = studio(dark, True)
+    # the smaller the stones in the frame, the more lamps they need to meet one now and then
+    tex2.image = studio(dark, True, sparkle=(worlds.SPARKLE[shot.split("-")[1]] if place else (20, 1.0)))
     nt.links.new(tex2.outputs[0], bg2.inputs[0])
     twinkle = nt.nodes.new("ShaderNodeMapping")
     nt.links.new(coord.outputs["Generated"], twinkle.inputs[0])

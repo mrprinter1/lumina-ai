@@ -24,6 +24,7 @@ elif [ -n "$STORY" ]; then         # one place, e.g. STORY=silk
 else
   SHOTS="lying:143:$T:6 macro:119:2:5 set:119:2:5 upright:119:$T:5"
 fi
+case "$STORY" in ""|detail|calm) STARS="";; *) STARS="--glare 0.9 --flash 4";; esac   # stones are smaller in the frame there
 TOTAL=0; CUT=""
 for s in $SHOTS; do IFS=: read -r shot last step sec <<< "$s"; TOTAL=$((TOTAL + last/step + 1)); CUT="$CUT $shot:$sec"; done
 render_all() {
@@ -37,5 +38,5 @@ JOB=$!; trap 'pkill -P $JOB 2>/dev/null; kill $JOB 2>/dev/null; exit 130' INT TE
 "$PY" "$HERE/progress.py" "$W/exr" $TOTAL $JOB
 wait $JOB || { echo "The render stopped. Last lines of $W/render.log:"; tail -15 "$W/render.log"; exit 1; }
 echo "Adding the glare and assembling the film..."
-"$PY" "$HERE/finish.py" "$W/exr" "$W/png"
+"$PY" "$HERE/finish.py" "$W/exr" "$W/png" $STARS
 "$HERE/assemble.sh" "$W/png" "$OUT/film-$TAG.mp4" $CUT

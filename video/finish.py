@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn the EXR frames of render.py into finished PNG frames: star glare on the real flashes, tone mapping, grading.
 
-    python video/finish.py frames/ png/ [--glare 1.0] [--exposure 1.0]
+    python video/finish.py frames/ png/ [--glare 0.45] [--flash 9] [--exposure 1.0]
 Rendering keeps real light values, so the look can be changed here in seconds without rendering again.
 """
 import argparse
@@ -41,12 +41,12 @@ def neutral(c):
 
 
 def finish(job):
-    src, dst, glare, exposure = job
+    src, dst, glare, exposure, bar = job
     img = OpenEXR.File(src).channels()["RGB"].pixels.astype(np.float32) * exposure
     h, w, _ = img.shape
     if glare:
         lum = img.max(-1, keepdims=True)
-        flash = img * np.clip((lum - 9) / 24, 0, 1)                 # only real flashes, not merely white facets
+        flash = img * np.clip((lum - bar) / (2.7 * bar), 0, 1)                 # only real flashes, not merely white facets
         flash *= np.minimum(1, 70 / np.maximum(lum, 1e-6))         # a cap: one facet must not white out the frame
         scale = h / 960
         size = int(420 * scale) | 1
@@ -65,10 +65,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("src"); ap.add_argument("dst")
     ap.add_argument("--glare", type=float, default=0.45)
+    ap.add_argument("--flash", type=float, default=9.0, help="how bright a facet must be to flare; lower gives more stars")
     ap.add_argument("--exposure", type=float, default=1.0)
     a = ap.parse_args()
     os.makedirs(a.dst, exist_ok=True)
-    jobs = [(f, os.path.join(a.dst, os.path.basename(f)[:-4] + ".png"), a.glare, a.exposure)
+    jobs = [(f, os.path.join(a.dst, os.path.basename(f)[:-4] + ".png"), a.glare, a.exposure, a.flash)
             for f in sorted(glob.glob(os.path.join(a.src, "*.exr")))]
     with ProcessPoolExecutor(4) as pool:
         list(pool.map(finish, jobs))
