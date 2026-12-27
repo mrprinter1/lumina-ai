@@ -511,7 +511,7 @@ def falls():
         o = prim("plane", m, size=1, location=(x, y, 105), rotation=(math.radians(90), 0, 0))
         o.scale = (w, 260, 1)
         only_camera(o, True)
-        slide_socket(la, (i, 0, i), (i, speed * 0.75, i)); slide_socket(lb, (0, 0, i), (0.05, speed * 0.9, i))
+        slide_socket(la, (i, 0, i), (i, speed * 0.45, i)); slide_socket(lb, (0, 0, i), (0.02, speed * 0.50, i))
     LIVE["phase"], LIVE["wind"] = water((0.002, 0.007, 0.008), -10.5, 0.10, 14)
     for i, (x, z, q, p) in enumerate(((-26, -6, 120, 0.10), (30, -2, 130, 0.08), (0, -10, 90, 0.11))):   # spray hanging over the pool
         o = glow("mist", (x, 160 - i * 14, z), q, [(0, (0.55 * p, 0.75 * p, 0.9 * p)), (0.5, (0.20 * p, 0.28 * p, 0.34 * p)), (1, (0, 0, 0))], True)
