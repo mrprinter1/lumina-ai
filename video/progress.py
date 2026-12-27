@@ -37,7 +37,7 @@ while True:
     shot = os.path.basename(max(files, key=os.path.getmtime)).split("_")[0] if files else ""
     pct = 100 * done // total
     line = "[%s%s] %3d%%  frame %d/%d  %s  %s" % ("█" * (pct * 30 // 100), "░" * (30 - pct * 30 // 100), pct, done, total,
-                                                  NAMES.get(shot, ""), left if done < total else "done")
+                                                  NAMES.get(shot, shot.replace("-", " ")), left if done < total else "done")
     if sys.stdout.isatty():
         print("\r\033[K" + line, end="", flush=True)
     elif pct // 10 != shown:                                        # in a log file: one line every 10%

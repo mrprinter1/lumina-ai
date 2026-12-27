@@ -6,7 +6,8 @@
 Shots: lying (turntable on black mirror), macro (close on the stone), upright (standing turntable), set (pale pedestal);
 and for rings with detail: reveal (out of the dark), glide (along the band to the head), rise (from under the head up to
 the stone), zoomin and zoomout (whole ring to stone and back), orbit (around the standing ring), finale (black mirror);
-and the calm set, 2-5 degrees a second with a still camera: dawn, profile, crown, mirror.
+and the calm set, 2-5 degrees a second with a still camera: dawn, profile, crown, mirror;
+and the shots of worlds.py, named <world>-<move>: moon-wide, silk-close ...
 """
 import argparse
 import json
@@ -18,11 +19,13 @@ import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Vector
 
+import worlds
+
 SHOTS = {"lying": 144, "macro": 120, "set": 120, "upright": 120,   # frames at 24 fps
          "reveal": 114, "glide": 102, "zoomin": 132, "rise": 120, "zoomout": 132, "orbit": 120, "finale": 132,
-         "dawn": 168, "profile": 192, "crown": 168, "mirror": 192}
+         "dawn": 168, "profile": 192, "crown": 168, "mirror": 192, **worlds.SHOTS}
 LYING = ("lying", "finale", "mirror")
-STORY = ("reveal", "glide", "zoomin", "rise", "zoomout", "orbit", "finale", "dawn", "profile", "crown", "mirror")                       # shots in which the light travels too
+STORY = ("reveal", "glide", "zoomin", "rise", "zoomout", "orbit", "finale", "dawn", "profile", "crown", "mirror", *worlds.SHOTS)   # shots in which the light travels too
 WORLD = {}   # light controls of the scene, filled by build()
 METALS = {"yellow": (1.0, 0.69, 0.31), "white": (0.86, 0.86, 0.87), "rose": (1.0, 0.62, 0.48)}
 STONES = {"diamond": (1, 1, 1), "pink": (1.0, 0.50, 0.62), "sapphire": (0.16, 0.30, 0.95), "emerald": (0.15, 0.80, 0.42)}
@@ -77,6 +80,18 @@ def gem(color, ior=2.417, spread=0.02):
     l.new(glass([c ** 0.25 for c in color], ior).outputs[0], mix.inputs[2])
     l.new(mix.outputs[0], n.new("ShaderNodeOutputMaterial").inputs[0])
     return m
+
+
+def clear_shadow(mat):
+    """Lamps shine through the stone instead of casting the shadow of a pebble."""
+    n, l = mat.node_tree.nodes, mat.node_tree.links
+    out = next(x for x in n if x.type == "OUTPUT_MATERIAL")
+    path, mix, see = n.new("ShaderNodeLightPath"), n.new("ShaderNodeMixShader"), n.new("ShaderNodeBsdfTransparent")
+    see.inputs[0].default_value = (0.75, 0.75, 0.75, 1)
+    l.new(path.outputs["Is Shadow Ray"], mix.inputs[0])
+    l.new(out.inputs[0].links[0].from_socket, mix.inputs[1])
+    l.new(see.outputs[0], mix.inputs[2])
+    l.new(mix.outputs[0], out.inputs[0])
 
 
 def surface(name, color, rough, spec=0.5):
@@ -185,7 +200,9 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     nt = sc.world.node_tree
     bg = nt.nodes["Background"]
     tex = nt.nodes.new("ShaderNodeTexEnvironment")
-    tex.image = studio(shot != "set", False)
+    place = shot in worlds.SHOTS
+    dark = shot != "set" and shot.split("-")[0] not in worlds.BRIGHT
+    tex.image = studio(dark, False)
     shade, times = nt.nodes.new("ShaderNodeTexEnvironment"), nt.nodes.new("ShaderNodeVectorMath")
     shade.image, times.operation = studio(True, False, shade=True), "MULTIPLY"
     nt.links.new(tex.outputs[0], times.inputs[0])
@@ -198,7 +215,7 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     # Two studios at once. The stone's facets are perfectly sharp ("singular" rays) and see flags, strips and tiny
     # sparkle lights; the slightly brushed metal sees broad soft boxes only.
     tex2, bg2, both = (nt.nodes.new(k) for k in ("ShaderNodeTexEnvironment", "ShaderNodeBackground", "ShaderNodeMixShader"))
-    tex2.image = studio(shot != "set", True)
+    tex2.image = studio(dark, True)
     nt.links.new(tex2.outputs[0], bg2.inputs[0])
     twinkle = nt.nodes.new("ShaderNodeMapping")
     nt.links.new(coord.outputs["Generated"], twinkle.inputs[0])
@@ -210,6 +227,12 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     nt.links.new(path.outputs["Is Singular Ray"], both.inputs[0])
     nt.links.new(bg.outputs[0], both.inputs[1])
     nt.links.new(bg2.outputs[0], both.inputs[2])
+    if place:                                                        # the set itself gets a flat, quiet fill
+        fill, soft = nt.nodes.new("ShaderNodeBackground"), nt.nodes.new("ShaderNodeMixShader")
+        nt.links.new(path.outputs["Is Diffuse Ray"], soft.inputs[0])
+        nt.links.new(both.outputs[0], soft.inputs[1])
+        nt.links.new(fill.outputs[0], soft.inputs[2])
+        both = soft
     nt.links.new(both.outputs[0], mix.inputs[1])
     nt.links.new(black.outputs[0], mix.inputs[2])
     nt.links.new(mix.outputs[0], nt.nodes["World Output"].inputs[0])
@@ -251,8 +274,12 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     root["hole"], root["band"] = hole, hole - y0                    # centre of the finger hole, and the band's outer radius
     root["size"] = max(x1 - x0, y1 - y0) / 23.6                      # 1.0 = the ring the shots were framed on
 
-    dark = shot != "set"
-    if dark:
+    if place:
+        scene = worlds.build(shot)
+        fill.inputs[0].default_value = (*scene["ambient"], 1)
+        root["sink"] = scene["sink"]
+        clear_shadow(stone.data.materials[0])
+    elif shot != "set":
         bpy.ops.mesh.primitive_plane_add(size=2000)
         bpy.context.object.data.materials.append(surface("floor", (0.002, 0.002, 0.002), 0.06, 0.55))
     else:
@@ -293,7 +320,7 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     c.use_denoising = True
     c.max_bounces, c.transmission_bounces, c.glossy_bounces, c.diffuse_bounces = 24, 24, 6, 2
     c.caustics_reflective = False
-    c.caustics_refractive = True
+    c.caustics_refractive = not place                             # lamps seen through the stone would only be noise
     c.sample_clamp_indirect = 400                                 # keep the flashes; finish.py turns them into glare
     sc.render.resolution_x, sc.render.resolution_y = w, h
     sc.render.use_persistent_data = True
@@ -350,6 +377,11 @@ def pose(shot, t, root, stone, cam):
         WORLD["metal"].inputs[1].default_value = metal
         WORLD["stone"].inputs[1].default_value = stone
 
+    if shot in worlds.SHOTS:
+        def twinkle(deg):
+            WORLD["twinkle"].inputs["Rotation"].default_value[2] = math.radians(deg)
+        worlds.pose(shot, t, root, cam, aim, light, twinkle, root["sink"])
+        return
     if shot in ("dawn", "profile", "crown", "mirror"):               # a slow ring would sparkle little: let its lights drift
         WORLD["twinkle"].inputs["Rotation"].default_value[2] = turn(-14, 14)
     if shot == "reveal":

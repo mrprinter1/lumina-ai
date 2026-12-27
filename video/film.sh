@@ -3,7 +3,7 @@
 #   video/film.sh ring.glb out/ draft   [render.py options]     quick look at pace and framing
 #   video/film.sh ring.glb out/ final   [render.py options]     1080x1920
 # Options, e.g.: --gpu --metal white --stone pink
-# STORY=detail or STORY=calm picks other sets of shots; PREPARE names a script that assembles a special file.
+# STORY=detail, calm, worlds, or the name of one place in worlds.py picks other sets of shots; PREPARE names a script that assembles a special file.
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"; PY="${PYTHON:-python3}"
 RING="$1"; OUT="$2"; MODE="${3:-draft}"; shift $(( $# < 3 ? $# : 3 ))
@@ -17,6 +17,10 @@ if [ "$STORY" = detail ]; then     # rings with small stones and ornament
   SHOTS="reveal:113:$T:4.75 orbit:119:$T:5 zoomin:131:$T:5.5 rise:119:$T:5 zoomout:131:$T:5.5 finale:131:$T:5.5"
 elif [ "$STORY" = calm ]; then     # still camera, very slow turns; slow enough that every second frame can be interpolated
   SHOTS="dawn:167:2:7 profile:191:2:8 crown:167:2:7 mirror:191:2:8"; export FADE=1.2
+elif [ "$STORY" = worlds ]; then   # a tour of every place in worlds.py
+  SHOTS="moon-wide:191:2:8 silk-wide:191:2:8 marble-wide:191:2:8 sun-wide:191:2:8 obsidian-wide:191:2:8 gala-wide:191:2:8"; export FADE=1.2
+elif [ -n "$STORY" ]; then         # one place, e.g. STORY=silk
+  SHOTS="$STORY-wide:191:2:8 $STORY-close:167:2:7"; export FADE=1.2
 else
   SHOTS="lying:143:$T:6 macro:119:2:5 set:119:2:5 upright:119:$T:5"
 fi
