@@ -24,7 +24,7 @@ elif [ -n "$STORY" ]; then         # one place, e.g. STORY=silk
 else
   SHOTS="lying:143:$T:6 macro:119:2:5 set:119:2:5 upright:119:$T:5"
 fi
-case "$STORY" in ""|detail|calm) STARS="";; *) STARS="--glare 0.9 --flash 4";; esac   # stones are smaller in the frame there
+case "$STORY" in ""|detail|calm) STARS="";; *) STARS="--glare 0.5 --flash 5";; esac   # stones are smaller in the frame there
 TOTAL=0; CUT=""
 for s in $SHOTS; do IFS=: read -r shot last step sec <<< "$s"; TOTAL=$((TOTAL + last/step + 1)); CUT="$CUT $shot:$sec"; done
 render_all() {
