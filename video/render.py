@@ -216,7 +216,7 @@ def build(work, shot, metal_name, stone_name, w, h, samples):
     # sparkle lights; the slightly brushed metal sees broad soft boxes only.
     tex2, bg2, both = (nt.nodes.new(k) for k in ("ShaderNodeTexEnvironment", "ShaderNodeBackground", "ShaderNodeMixShader"))
     # the smaller the stones in the frame, the more lamps they need to meet one now and then
-    tex2.image = studio(dark, True, sparkle=(worlds.SPARKLE[shot.split("-")[1]] if place else (20, 1.0)))
+    tex2.image = studio(dark, True, sparkle=(worlds.sparkle(shot) if place else (20, 1.0)))
     nt.links.new(tex2.outputs[0], bg2.inputs[0])
     twinkle = nt.nodes.new("ShaderNodeMapping")
     nt.links.new(coord.outputs["Generated"], twinkle.inputs[0])

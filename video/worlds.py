@@ -42,6 +42,13 @@ VIEW = {"moon": (7.5, 30, 3, 1.6, 0.85), "silk": (28, 26, 15, 2.0, 0.90), "marbl
 LIVE = {}                                                            # what moves inside a set
 
 
+def sparkle(shot):
+    """Seen from above, the big flat table of the stone meets the lamps too: there they must be fewer and dimmer."""
+    world, move = shot.split("-")
+    count, power = SPARKLE[move]
+    return (42, 0.9) if move in FAR and (VIEW[world][0] > 18 or move == "descend") else (count, power)
+
+
 # ---------------------------------------------------------------- building blocks
 def nodes(name):
     m = bpy.data.materials.new(name)
