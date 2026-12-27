@@ -6,6 +6,14 @@
     sun       warm plaster and drifting palm shadows
     obsidian  chiselled black stone veined with gold
     gala      evening lights out of focus
+    falls     a silky waterfall behind wet dark rock
+    stream    a brook over pebbles, sun playing on the bed
+    studio    a pale seamless studio with one soft light
+    halo      rings of light standing on a black mirror
+    stage     beams of light crossing a dark stage
+    pearls    a bed of black Tahitian pearls
+    petals    rose petals drifting down
+    sunset    the sea at the golden hour
 
 Moves, whole ring: wide (the place's own signature), turn, arc, descend, slide, wake (light comes up), focus
 Moves, close-up:   close (the place's own signature), rise (from under the head up to the stone), band (along the shoulder)
@@ -19,13 +27,18 @@ from mathutils import Euler, Vector
 
 FAR, NEAR = ("wide", "turn", "arc", "descend", "slide", "wake", "focus"), ("close", "rise", "band")
 MOVES = {**{m: 192 for m in FAR}, **{m: 168 for m in NEAR}}          # frames at 24 fps
-WORLDS = ("moon", "silk", "marble", "sun", "obsidian", "gala")
+WORLDS = ("moon", "silk", "marble", "sun", "obsidian", "gala", "falls", "stream", "studio", "halo", "stage", "pearls", "petals", "sunset")
+# the newer places have no moves of their own: wide and close stand for the two that suit them best
+SUITS = {"falls": ("slide", "rise"), "stream": ("descend", "band"), "studio": ("turn", "rise"), "halo": ("arc", "rise"),
+         "stage": ("turn", "band"), "pearls": ("descend", "rise"), "petals": ("turn", "rise"), "sunset": ("arc", "band")}
 SHOTS = {"%s-%s" % (w, m): n for w in WORLDS for m, n in MOVES.items()}
 SPARKLE = {**{m: (70, 3.0) for m in FAR}, **{m: (34, 1.6) for m in NEAR}}                    # small lamps only the stones see: how many, how bright
 BRIGHT = ("sun",)                                                    # lit all round instead of from the front
 # how each place likes to be seen: camera height, how far above that a descent starts, lowest close-up, lens opening, metal
 VIEW = {"moon": (7.5, 30, 3, 1.6, 0.85), "silk": (28, 26, 15, 2.0, 0.90), "marble": (13, 27, 4, 2.2, 0.90),
-        "sun": (15, 22, 5, 1.8, 0.75), "obsidian": (17, 24, 5, 2.0, 0.92), "gala": (9, 26, 3, 1.6, 0.90)}
+        "sun": (15, 22, 5, 1.8, 0.75), "obsidian": (17, 24, 5, 2.0, 0.92), "gala": (9, 26, 3, 1.6, 0.90),
+        "falls": (9, 24, 4, 1.9, 0.90), "stream": (19, 26, 9, 1.7, 0.90), "studio": (13, 24, 4, 1.4, 0.90), "halo": (7, 26, 3, 1.0, 0.85),
+        "stage": (9, 26, 3, 1.4, 0.90), "pearls": (24, 26, 13, 2.0, 0.92), "petals": (13, 26, 4, 1.8, 0.90), "sunset": (7, 28, 3, 1.5, 0.90)}
 LIVE = {}                                                            # what moves inside a set
 
 
@@ -334,7 +347,7 @@ def chisel(radius, seed, cuts, top=None, squash=1.0):
     for q, h in zip(nrm, off):
         c = d @ q
         r = np.where(c > 0.05, np.minimum(r, h / np.maximum(c, 0.05)), r)
-    g = sum(a * np.sin(d @ (rng.normal(size=3) * k) + rng.uniform(0, 6)) for k, a in ((6, .012), (11, .008), (23, .005), (41, .003), (70, .002)))
+    g = sum(a * np.sin(d @ (rng.normal(size=3) * k) + rng.uniform(0, 6)) for k, a in ((6, .012), (11, .007), (19, .003)))
     p = d * (r + g)[:, None] * radius
     p[:, 2] *= squash
     if top is not None:
@@ -403,6 +416,437 @@ def gala():
     return dict(ambient=(0.01, 0.007, 0.005), sink=0.0)
 
 
+# ---- the newer places. Each puts functions of (t, camera side) in LIVE["clock"] for whatever moves in it.
+def clock(f):
+    LIVE.setdefault("clock", []).append(f)
+
+
+def moving(n, l, scale, vector=None, detail=4, stretch=(1, 1, 1), distortion=0.0):
+    """Noise whose pattern can be slid along. Returns its value and the mapping to slide."""
+    c, mp, nz = n.new("ShaderNodeTexCoord"), n.new("ShaderNodeMapping"), n.new("ShaderNodeTexNoise")
+    mp.inputs["Scale"].default_value = stretch
+    l.new(vector or c.outputs["Object"], mp.inputs[0])
+    l.new(mp.outputs[0], nz.inputs["Vector"])
+    nz.inputs["Scale"].default_value, nz.inputs["Detail"].default_value, nz.inputs["Distortion"].default_value = scale, detail, distortion
+    return nz.outputs[0], mp.inputs["Location"]
+
+
+def slide_socket(sock, a, b):
+    clock(lambda t, side: setattr(sock, "default_value", tuple(p + (q - p) * t for p, q in zip(a, b))))
+
+
+def light_only(m, n, l, out, color, amount):
+    """Turns a colour and an amount into light added over whatever is behind."""
+    e, t, a = n.new("ShaderNodeEmission"), n.new("ShaderNodeBsdfTransparent"), n.new("ShaderNodeAddShader")
+    if isinstance(color, tuple):
+        e.inputs[0].default_value = (*color, 1)
+    else:
+        l.new(color, e.inputs[0])
+    l.new(amount, e.inputs[1])
+    l.new(e.outputs[0], a.inputs[0]); l.new(t.outputs[0], a.inputs[1]); l.new(a.outputs[0], out.inputs[0])
+
+
+def uv(n, l):
+    """x and y of a unit plane, -0.5 to 0.5."""
+    c, sep = n.new("ShaderNodeTexCoord"), n.new("ShaderNodeSeparateXYZ")
+    l.new(c.outputs["Object"], sep.inputs[0])
+    return sep.outputs[0], sep.outputs[1], c
+
+
+def sky(name, stops, y=700, size=2200, z=0, clouds=None):
+    """A backdrop shaded from bottom to top, seen by the camera and by water."""
+    m, n, l, out = nodes(name)
+    x, v, c = uv(n, l)
+    h = math_node(n, l, "ADD", v, 0.5)
+    col = ramp(n, l, h, stops)
+    amount = n.new("ShaderNodeValue")
+    amount.outputs[0].default_value = 1
+    amount = amount.outputs[0]
+    if clouds:
+        nz, loc = moving(n, l, 5.0, detail=6, stretch=(1, 7, 1), distortion=0.4)
+        amount = math_node(n, l, "ADD", 0.55, math_node(n, l, "MULTIPLY", nz, 0.9))
+        slide_socket(loc, (0, 0, 0), (clouds, 0, 0))
+    e = n.new("ShaderNodeEmission")
+    l.new(col, e.inputs[0]); l.new(amount, e.inputs[1]); l.new(e.outputs[0], out.inputs[0])
+    o = prim("plane", m, size=1, location=(0, y, z), rotation=(math.radians(90), 0, 0))
+    o.scale = (size, size, 1)
+    return only_camera(o, True)
+
+
+def rock_mat(name, dark, pale, rough=0.32, grain=0.35, bumps=0.6):
+    m, n, l, b = principled(name, dark, rough, 0.5)
+    nz, _ = moving(n, l, 0.06, detail=10)
+    l.new(ramp(n, l, nz, [(0.35, dark), (0.68, pale)]), b.inputs["Base Color"])
+    g, _ = moving(n, l, grain, detail=12)
+    bump = n.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value, bump.inputs["Distance"].default_value = 0.6, bumps
+    l.new(g, bump.inputs["Height"]); l.new(bump.outputs[0], b.inputs["Normal"])
+    return m
+
+
+def falls():
+    wet = rock_mat("wet rock", (0.010, 0.012, 0.012), (0.045, 0.050, 0.046), 0.20)
+    moss = rock_mat("mossy cliff", (0.006, 0.010, 0.008), (0.035, 0.060, 0.030), 0.55, 0.12, 1.5)
+    for (rad, seed, cuts, top, sq, loc) in ((29, 31, 26, 11.0, 0.7, (0, 2, -11.0)), (30, 14, 22, None, 1.0, (-46, 60, -10)), (24, 19, 24, None, 1.0, (44, 52, -14)),
+                                            (12, 23, 20, None, 0.8, (27, -10, -19))):
+        o = chisel(rad, seed, cuts, top, sq)
+        o.location = loc
+        o.data.materials.append(wet)
+    for (rad, seed, loc) in ((95, 41, (-125, 185, 40)), (95, 43, (128, 190, 25))):
+        o = chisel(rad, seed, 30, None, 1.7)
+        o.location = loc
+        o.data.materials.append(moss)
+    prim("plane", moss, size=700, location=(0, 230, 0), rotation=(math.radians(90), 0, 0))
+    # the water: long soft streaks, as a slow shutter sees them, in three curtains at their own speeds
+    for i, (y, w, scale, speed, power, x) in enumerate(((205, 170, 0.060, 0.55, 0.42, 4), (190, 120, 0.085, 0.80, 0.34, -6), (178, 74, 0.13, 1.0, 0.26, 2))):
+        m, n, l, out = nodes("fall%d" % i)
+        u, v, c = uv(n, l)
+        a, la = moving(n, l, scale * w, detail=5, stretch=(1, 0.16, 1))
+        b, lb = moving(n, l, scale * w * 3.1, detail=3, stretch=(1, 0.10, 1))
+        body = math_node(n, l, "ADD", math_node(n, l, "MULTIPLY", a, 0.65), math_node(n, l, "MULTIPLY", b, 0.55))
+        body = math_node(n, l, "POWER", math_node(n, l, "MAXIMUM", 0.0, math_node(n, l, "MULTIPLY", math_node(n, l, "SUBTRACT", body, 0.50), 3.6)), 1.5)
+        edge = ramp(n, l, math_node(n, l, "ABSOLUTE", u), [(0.0, (1, 1, 1)), (0.34, (0.75,) * 3), (0.5, (0, 0, 0))])
+        amount = math_node(n, l, "MULTIPLY", math_node(n, l, "MULTIPLY", body, edge), power * 1.9)
+        light_only(m, n, l, out, (0.74, 0.89, 1.0), amount)
+        o = prim("plane", m, size=1, location=(x, y, 105), rotation=(math.radians(90), 0, 0))
+        o.scale = (w, 260, 1)
+        only_camera(o, True)
+        slide_socket(la, (i, 0, i), (i, speed * 0.75, i)); slide_socket(lb, (0, 0, i), (0.05, speed * 0.9, i))
+    LIVE["phase"], LIVE["wind"] = water((0.002, 0.007, 0.008), -10.5, 0.10, 14)
+    for i, (x, z, q, p) in enumerate(((-26, -6, 120, 0.10), (30, -2, 130, 0.08), (0, -10, 90, 0.11))):   # spray hanging over the pool
+        o = glow("mist", (x, 160 - i * 14, z), q, [(0, (0.55 * p, 0.75 * p, 0.9 * p)), (0.5, (0.20 * p, 0.28 * p, 0.34 * p)), (1, (0, 0, 0))], True)
+        clock(lambda t, side, o=o, x=x, i=i: setattr(o.location, "x", x + 9 * math.sin(2 * math.pi * (0.35 * t + i / 3))))
+    panel((-80, 60, 85), (0, 0, 0), 40, 40, 13, (0.80, 0.92, 1.0), True)
+    panel((60, -70, 60), (0, 0, 0), 30, 30, 4, (1, 0.97, 0.92))
+    panel((0, 130, 150), (0, 200, 20), 120, 40, 7, (0.8, 1, 0.9))
+    return dict(ambient=(0.014, 0.020, 0.020), sink=0.25)
+
+
+def water(color, z, strength, wind, rings=True):
+    """Dark water with rings running out from the ring. Returns its phase and its wind for the moves."""
+    m, n, l, b = principled("water", color, 0.02, 0.6)
+    c, d = n.new("ShaderNodeTexCoord"), n.new("ShaderNodeVectorMath")
+    d.operation = "LENGTH"
+    l.new(c.outputs["Object"], d.inputs[0])
+    r = d.outputs["Value"]
+    phase = n.new("ShaderNodeValue")
+    nz = n.new("ShaderNodeTexNoise")
+    nz.noise_dimensions = "4D"
+    nz.inputs["Scale"].default_value, nz.inputs["Detail"].default_value = 0.07, 3
+    l.new(c.outputs["Object"], nz.inputs["Vector"])
+    height = math_node(n, l, "MULTIPLY", nz.outputs[0], float(wind))
+    if rings:
+        ring = math_node(n, l, "SINE", math_node(n, l, "SUBTRACT", math_node(n, l, "MULTIPLY", r, 1.05), phase.outputs[0]))
+        fade = math_node(n, l, "DIVIDE", 1.0, math_node(n, l, "ADD", 1.0, math_node(n, l, "MULTIPLY", r, 0.045)))
+        height = math_node(n, l, "ADD", math_node(n, l, "MULTIPLY", ring, fade), height)
+    bump = n.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value, bump.inputs["Distance"].default_value = 1.0, strength
+    l.new(height, bump.inputs["Height"]); l.new(bump.outputs[0], b.inputs["Normal"])
+    prim("plane", m, size=3000, location=(0, 0, z))
+    return phase.outputs[0], nz
+
+
+def stream():
+    rng = np.random.default_rng(8)
+    tones = ((0.13, 0.125, 0.12), (0.22, 0.175, 0.13), (0.055, 0.060, 0.066), (0.34, 0.31, 0.27), (0.17, 0.115, 0.08))
+    mats = []
+    for i, c in enumerate(tones):
+        m, n, l, b = principled("pebble%d" % i, c, 0.30, 0.5)
+        g = n.new("ShaderNodeNewGeometry")
+        spot, loc = moving(n, l, 0.35, detail=6)
+        # sunlight gathered by the ripples: a bright moving net over the bed
+        mp, vo = n.new("ShaderNodeMapping"), n.new("ShaderNodeTexVoronoi")
+        warp, wl = moving(n, l, 0.12, g.outputs["Position"], 2)
+        add = n.new("ShaderNodeVectorMath")
+        add.operation = "MULTIPLY_ADD"
+        l.new(warp, add.inputs[0]); add.inputs[1].default_value = (9, 9, 0); l.new(g.outputs["Position"], add.inputs[2])
+        l.new(add.outputs[0], mp.inputs[0]); l.new(mp.outputs[0], vo.inputs["Vector"])
+        vo.voronoi_dimensions, vo.feature = "2D", "DISTANCE_TO_EDGE"
+        vo.inputs["Scale"].default_value = 0.085
+        net = ramp(n, l, vo.outputs["Distance"], [(0.0, (1, 1, 1)), (0.06, (0.42,) * 3), (0.34, (0, 0, 0))])
+        sep = n.new("ShaderNodeSeparateXYZ")
+        l.new(g.outputs["Position"], sep.inputs[0])
+        below = math_node(n, l, "LESS_THAN", sep.outputs[2], -3.4)
+        gain = math_node(n, l, "ADD", 0.95, math_node(n, l, "MULTIPLY", math_node(n, l, "MULTIPLY", net, below), 1.9))
+        k = n.new("ShaderNodeVectorMath")
+        k.operation = "SCALE"
+        l.new(ramp(n, l, spot, [(0.3, tuple(x * 0.6 for x in c)), (0.7, tuple(min(1, x * 1.35) for x in c))]), k.inputs[0])
+        l.new(gain, k.inputs["Scale"]); l.new(k.outputs[0], b.inputs["Base Color"])
+        slide_socket(wl, (0, 0, 0), (5, 9, 9)); slide_socket(mp.inputs["Location"], (0, 0, 0), (0.9, 1.5, 0))
+        mats.append(m)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=1, segments=48, ring_count=24)
+    ball = bpy.context.object
+    ball.data.polygons.foreach_set("use_smooth", [True] * len(ball.data.polygons))
+    shapes = []
+    for m in mats:
+        me = ball.data.copy()
+        me.materials.append(m)
+        shapes.append(me)
+    bpy.data.objects.remove(ball)
+
+    def pebble(x, y, z, a, b, c, spin, tint, tilt=(0, 0)):
+        o = bpy.data.objects.new("pebble", shapes[tint])
+        bpy.context.scene.collection.objects.link(o)
+        o.location, o.scale, o.rotation_euler = (x, y, z), (a, b, c), (*tilt, spin)
+    seat = chisel(19, 61, 9, None, 1.0)                              # the stone the ring stands on, worn flat by the water
+    seat.scale, seat.location = (1.0, 0.82, 0.30), (0, 1, 0)
+    seat.data.materials.append(rock_mat("river stone", (0.018, 0.020, 0.022), (0.075, 0.078, 0.080), 0.24, 0.5, 0.25))
+    seat.data.polygons.foreach_set("use_smooth", [True] * len(seat.data.polygons))
+    sub = seat.modifiers.new("worn", "SMOOTH"); sub.factor, sub.iterations = 0.5, 60
+    bpy.context.view_layer.update()
+    worn = seat.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    seat.location.z = -max((v.co.z * 0.30 for v in worn.vertices if math.hypot(v.co.x, v.co.y) < 3), default=5.2)
+    for x, y, a in ((-31, 34, 15), (35, 48, 19), (-52, 78, 24), (26, 104, 20), (62, 92, 26), (-20, 128, 22)):
+        pebble(x, y, -7, a, a * 0.8, a * rng.uniform(0.45, 0.65), rng.uniform(0, 3), int(rng.integers(5)))
+    for _ in range(1300):
+        y = rng.uniform(-70, 325)
+        x, a = rng.uniform(-1, 1) * (62 + 0.55 * max(0, y + 40)), rng.uniform(2.6, 7.5)
+        pebble(x, y, -11.5 + rng.uniform(-1, 1.2), a, a * rng.uniform(0.6, 0.95), a * rng.uniform(0.35, 0.6), rng.uniform(0, 6.3), int(rng.integers(5)),
+               (rng.uniform(-.25, .25), rng.uniform(-.25, .25)))
+    prim("plane", principled("bed", (0.035, 0.030, 0.024), 0.8)[0], size=1500, location=(0, 0, -12.5))
+    m, n, l, out = nodes("brook")
+    a, la = moving(n, l, 0.10, detail=3, stretch=(1, 0.55, 1), distortion=0.6)
+    b, lb = moving(n, l, 0.27, detail=2, stretch=(1, 0.7, 1))
+    bump = n.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value, bump.inputs["Distance"].default_value = 1.0, 0.42
+    l.new(math_node(n, l, "ADD", a, math_node(n, l, "MULTIPLY", b, 0.35)), bump.inputs["Height"])
+    fr, gl, tr, mx = (n.new("ShaderNode" + k) for k in ("Fresnel", "BsdfGlossy", "BsdfTransparent", "MixShader"))
+    fr.inputs["IOR"].default_value, gl.inputs["Roughness"].default_value = 1.50, 0.02
+    tr.inputs[0].default_value = (0.80, 0.93, 0.93, 1)
+    l.new(bump.outputs[0], fr.inputs["Normal"]); l.new(bump.outputs[0], gl.inputs["Normal"])
+    l.new(fr.outputs[0], mx.inputs[0]); l.new(tr.outputs[0], mx.inputs[1]); l.new(gl.outputs[0], mx.inputs[2]); l.new(mx.outputs[0], out.inputs[0])
+    prim("plane", m, size=1500, location=(0, 0, -3.4))
+    slide_socket(la, (0, 0, 0), (12, 55, 8)); slide_socket(lb, (0, 0, 0), (-8, 80, 10))
+    sky("wood", [(0.40, (0.030, 0.036, 0.020)), (0.50, (0.060, 0.070, 0.036)), (0.60, (0.125, 0.135, 0.070)), (0.80, (0.040, 0.050, 0.026))], y=330, size=900, z=20)
+    bokeh(rng, 130, ((0.60, 0.72, 0.34), (1.0, 0.90, 0.58), (0.34, 0.46, 0.22)), (0.08, 0.18, 0.40), (240, 325), lambda y: abs(rng.normal(0.16, 0.13)) * y + 14)
+    d = bpy.data.lights.new("sun", "SUN")
+    d.energy, d.angle, d.color = 5.0, math.radians(1.5), (1, 0.88, 0.70)
+    o = bpy.data.objects.new("sun", d)
+    bpy.context.scene.collection.objects.link(o)
+    o.rotation_euler = Vector((0.62, 0.30, -0.80)).to_track_quat("-Z", "Y").to_euler()
+    o.visible_glossy = o.visible_transmission = False
+    return dict(ambient=(0.17, 0.19, 0.17), sink=0.15)
+
+
+def bokeh(rng, count, tones, powers, depth, height, spread=0.36):
+    """Lights a lens has thrown out of focus: flat discs with a slightly brighter rim."""
+    mats = []
+    for c in tones:
+        for s in powers:
+            m, n, l, out = nodes("bokeh")
+            co, g = n.new("ShaderNodeTexCoord"), n.new("ShaderNodeVectorMath")
+            g.operation = "LENGTH"
+            l.new(co.outputs["Object"], g.inputs[0])
+            a = ramp(n, l, math_node(n, l, "MULTIPLY", g.outputs["Value"], 2.0), [(0, (0.62,) * 3), (0.80, (0.75,) * 3), (0.90, (1,) * 3), (1.0, (0, 0, 0))])
+            light_only(m, n, l, out, c, math_node(n, l, "MULTIPLY", a, s))
+            mats.append(m)
+    for _ in range(count):
+        y = rng.uniform(*depth)
+        o = prim("circle", mats[rng.integers(len(mats))], radius=0.5, vertices=64, fill_type="NGON", location=(rng.normal(0, spread) * y, y, height(y)), rotation=(math.radians(90), 0, 0))
+        q = rng.uniform(0.02, 0.062) * (y + 90)
+        o.scale = (q, q, 1)
+        only_camera(o, True)
+
+
+def studio():
+    m, n, l, b = principled("seamless", (0.44, 0.385, 0.335), 0.6, 0.3)
+    r, d, h = 70.0, 120.0, 420.0                                     # paper that curves up from floor to wall
+    prof = [(-400, 0), (d - r, 0)] + [(d - r + r * math.sin(q), r - r * math.cos(q)) for q in np.linspace(0.05, math.pi / 2, 40)] + [(d, h)]
+    v = [(x, y, z - 6) for y, z in prof for x in (-700, 700)]
+    mesh("paper", v, [(2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2) for i in range(len(prof) - 1)], m)
+    gloss, *_ = principled("lacquer", (0.70, 0.66, 0.62), 0.10, 0.5)
+    prim("cylinder", gloss, 0.7, radius=20, depth=6, location=(0, 0, -3), vertices=256)
+    LIVE["key"] = panel((-75, 5, 80), (0, 0, 5), 34, 34, 8.5, (1, 0.97, 0.93))
+    panel((75, -10, 40), (0, 0, 5), 20, 60, 0.9, (0.95, 0.97, 1))
+    back = panel((0, 55, 75), (0, 118, 30), 16, 16, 34, (1, 0.93, 0.85))   # a pool of light on the paper behind the ring
+    clock(lambda t, side: setattr(back.location, "x", -34 + 62 * t))
+    return dict(ambient=(0.030, 0.028, 0.027), sink=0.0)
+
+
+def halo():
+    m, *_ = principled("floor", (0.002, 0.002, 0.002), 0.05, 0.6)
+    prim("plane", m, size=3000)
+    for (rad, tube, loc, tilt, power, color, spin) in ((18.5, 0.30, (0, 26, 18.8), 0, 3.4, (1, 0.86, 0.70), 0), (33, 0.26, (0, 62, 33.3), 0, 1.5, (1, 0.74, 0.52), 0),
+                                                       (54, 0.24, (0, 105, 54.3), 0, 0.7, (1, 0.62, 0.40), 0)):
+        mm, n, l, out = nodes("tube")
+        e = n.new("ShaderNodeEmission")
+        e.inputs[0].default_value, e.inputs[1].default_value = (*color, 1), power
+        l.new(e.outputs[0], out.inputs[0])
+        bpy.ops.mesh.primitive_torus_add(major_radius=rad, minor_radius=tube, major_segments=256, minor_segments=16, location=loc, rotation=(math.radians(90), 0, 0))
+        o = bpy.context.object
+        o.data.materials.append(mm)
+        o.visible_transmission = False
+        g, n, l, out = nodes("air")                                  # the light it leaves in the air around it
+        c, q = n.new("ShaderNodeTexCoord"), n.new("ShaderNodeVectorMath")
+        q.operation = "LENGTH"
+        l.new(c.outputs["Object"], q.inputs[0])
+        off = math_node(n, l, "ABSOLUTE", math_node(n, l, "SUBTRACT", math_node(n, l, "MULTIPLY", q.outputs["Value"], 4.0), 1.0))
+        soft = ramp(n, l, off, [(0, (0.07,) * 3), (0.05, (0.022,) * 3), (0.16, (0.006,) * 3), (0.45, (0, 0, 0))])
+        light_only(g, n, l, out, color, math_node(n, l, "MULTIPLY", soft, power))
+        a = prim("plane", g, size=1, location=(loc[0], loc[1] + 0.8, loc[2]), rotation=(math.radians(90), 0, 0))
+        a.scale = (4 * rad, 4 * rad, 1)
+        only_camera(a, True)
+        plug, w = e.inputs[1], power                                 # each one breathes in turn
+        clock(lambda t, side, plug=plug, w=w, rad=rad: setattr(plug, "default_value", w * (0.86 + 0.14 * math.sin(2 * math.pi * (1.1 * t - rad / 60)))))
+    return dict(ambient=(0, 0, 0), sink=0.0)
+
+
+def stage():
+    m, n, l, b = principled("boards", (0.004, 0.004, 0.006), 0.16, 0.6)
+    prim("plane", m, size=3000)
+    glow("back", (0, 420, 60), 900, [(0, (0.010, 0.011, 0.028)), (0.5, (0.003, 0.003, 0.009)), (1, (0, 0, 0))], True)
+    for i, (x, y, lean, wide, power, color) in enumerate(((-58, 150, 22, 62, 0.46, (1, 0.84, 0.62)), (55, 170, -20, 70, 0.40, (0.72, 0.80, 1.0)), (-8, 210, 3, 80, 0.30, (1, 0.90, 0.78)),
+                                                          (-120, 240, 34, 84, 0.26, (0.75, 0.80, 1.0)), (118, 250, -33, 84, 0.26, (1, 0.82, 0.60)))):
+        g, n, l, out = nodes("beam%d" % i)
+        u, v, c = uv(n, l)
+        down = math_node(n, l, "SUBTRACT", 0.5, v)                   # 0 at the lamp, 1 at the floor
+        width = math_node(n, l, "ADD", 0.018, math_node(n, l, "MULTIPLY", down, 0.15))
+        across = math_node(n, l, "DIVIDE", math_node(n, l, "ABSOLUTE", u), width)
+        shape = ramp(n, l, across, [(0, (1, 1, 1)), (0.60, (0.62,) * 3), (0.88, (0.16,) * 3), (1.0, (0, 0, 0))])
+        fall = math_node(n, l, "DIVIDE", 0.16, math_node(n, l, "ADD", 0.16, down))
+        haze, loc = moving(n, l, 3.2, detail=5, distortion=0.8)
+        air = math_node(n, l, "ADD", 0.45, haze)
+        foot = ramp(n, l, down, [(0.80, (1, 1, 1)), (1.0, (0, 0, 0))])
+        amount = math_node(n, l, "MULTIPLY", math_node(n, l, "MULTIPLY", math_node(n, l, "MULTIPLY", shape, fall), math_node(n, l, "MULTIPLY", air, foot)), power * 3.2)
+        light_only(g, n, l, out, color, amount)
+        slide_socket(loc, (i, 0, 0), (i + 0.5, 0.35, 0.25))
+        pivot = bpy.data.objects.new("lamp", None)
+        bpy.context.scene.collection.objects.link(pivot)
+        pivot.location = (x * 0.62, y, 74 + 0.10 * (y - 150))
+        glow("lens", (x * 0.62, y - 1, 74 + 0.10 * (y - 150)), 15, [(0, tuple(3.2 * q for q in color)), (0.16, tuple(2.6 * q for q in color)), (0.24, tuple(0.30 * q for q in color)), (0.55, tuple(0.07 * q for q in color)), (1, (0, 0, 0))], True)
+        o = prim("plane", g, size=1, rotation=(math.radians(90), 0, 0))
+        o.scale = (wide * 2.0, 112, 1)
+        o.parent, o.location = pivot, (0, 0, -56)
+        only_camera(o, True)
+        clock(lambda t, side, p=pivot, lean=lean, i=i: setattr(p.rotation_euler, "y", -math.radians(lean + 5.5 * math.sin(2 * math.pi * (0.4 * t + 0.21 * i)))))
+    panel((0, 25, 120), (0, 0, 0), 16, 16, 26, (1, 0.92, 0.80))      # the pool of light the ring stands in
+    return dict(ambient=(0.004, 0.004, 0.006), sink=0.0)
+
+
+def pearls():
+    rng = np.random.default_rng(21)
+    tints = ((0.030, 0.034, 0.032), (0.036, 0.034, 0.037), (0.030, 0.033, 0.037), (0.075, 0.072, 0.070), (0.62, 0.57, 0.53))
+    mats = []
+    for i, c in enumerate(tints):
+        m, n, l, b = principled("pearl%d" % i, c, 0.34, 0.6, Coat_Weight=0.8, Coat_Roughness=0.10)
+        lw = n.new("ShaderNodeLayerWeight")                          # orient: the colour turns toward the edge
+        lw.inputs[0].default_value = 0.45
+        far = ((0.085, 0.120, 0.098), (0.140, 0.098, 0.115), (0.088, 0.110, 0.130), (0.22, 0.20, 0.19), (0.85, 0.75, 0.73))[i]
+        l.new(ramp(n, l, lw.outputs["Facing"], [(0.0, c), (0.55, tuple((p + q) / 2 for p, q in zip(c, far))), (1.0, far)]), b.inputs["Base Color"])
+        b.inputs["Metallic"].default_value = 0.55 if i < 4 else 0.0
+        mats.append(m)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=1, segments=64, ring_count=32)
+    ball = bpy.context.object
+    ball.data.polygons.foreach_set("use_smooth", [True] * len(ball.data.polygons))
+    shapes = []
+    for m in mats:
+        me = ball.data.copy(); me.materials.append(m); shapes.append(me)
+    bpy.data.objects.remove(ball)
+    # let them settle: drop each one onto those already lying there
+    placed = np.zeros((0, 4))
+    for n_ in range(1500):
+        rad = rng.uniform(3.0, 4.6)
+        y = rng.uniform(-62, 150)
+        x = rng.uniform(-1, 1) * (44 + 0.40 * max(0, y + 40))
+        z = -9.0 + rad
+        if len(placed):
+            dxy = np.hypot(placed[:, 0] - x, placed[:, 1] - y)
+            near = dxy < placed[:, 3] + rad
+            if near.any():
+                z = max(z, float((placed[near, 2] + np.sqrt((placed[near, 3] + rad) ** 2 - dxy[near] ** 2)).max()))
+        lid = -1.4 if math.hypot(x, y) < 14 else 1.0 + 0.05 * max(0, y)       # a hollow for the ring, rising toward the back
+        if z + rad > lid + 3:
+            continue
+        placed = np.vstack([placed, (x, y, z, rad)])
+        o = bpy.data.objects.new("pearl", shapes[int(rng.choice(5, p=(0.30, 0.24, 0.26, 0.15, 0.05)))])
+        bpy.context.scene.collection.objects.link(o)
+        o.location, o.scale, o.rotation_euler = (x, y, z), (rad,) * 3, tuple(rng.uniform(0, 6, 3))
+    prim("plane", principled("cloth", (0.004, 0.004, 0.005), 0.7)[0], size=1500, location=(0, 0, -9))
+    glow("dusk", (0, 330, 10), 640, [(0, (0.135, 0.105, 0.110)), (0.45, (0.040, 0.030, 0.036)), (1, (0, 0, 0))], True)
+    key = panel((-80, 40, 70), (0, 10, 0), 40, 40, 17, (1, 0.95, 0.90), True)
+    clock(lambda t, side: setattr(key.location, "y", 10 + 60 * t))   # highlights travel over every pearl
+    panel((85, 30, 50), (0, 10, 0), 16, 70, 9, (0.75, 0.88, 1.0), True)
+    panel((10, -90, 60), (0, 0, 0), 40, 20, 3.5)
+    return dict(ambient=(0.02, 0.02, 0.024), sink=2.2)
+
+
+def petals():
+    rng = np.random.default_rng(5)
+    floor, *_ = principled("floor", (0.020, 0.006, 0.009), 0.07, 0.6)
+    prim("plane", floor, size=3000)
+    sky("blush", [(0.47, (0.050, 0.014, 0.018)), (0.54, (0.115, 0.036, 0.040)), (0.64, (0.060, 0.016, 0.022)), (0.85, (0.012, 0.003, 0.006))], y=420, size=1100)
+    mats = []
+    for i, (a, b_) in enumerate((((0.62, 0.10, 0.14), (0.80, 0.30, 0.30)), ((0.78, 0.40, 0.38), (0.88, 0.62, 0.56)), ((0.84, 0.70, 0.62), (0.90, 0.80, 0.72)), ((0.40, 0.02, 0.05), (0.58, 0.07, 0.10)))):
+        m, n, l, out = nodes("petal%d" % i)
+        u, v, c = uv(n, l)
+        col = ramp(n, l, math_node(n, l, "ADD", v, 0.5), [(0.0, b_), (0.45, a), (1.0, tuple(0.5 * (p + q) for p, q in zip(a, b_)))])
+        d, t, g, mx, mg = (n.new("ShaderNode" + k) for k in ("BsdfDiffuse", "BsdfTranslucent", "BsdfGlossy", "MixShader", "MixShader"))
+        l.new(col, d.inputs[0]); l.new(col, t.inputs[0])
+        g.inputs["Roughness"].default_value = 0.42
+        mx.inputs[0].default_value, mg.inputs[0].default_value = 0.38, 0.05
+        l.new(d.outputs[0], mx.inputs[1]); l.new(t.outputs[0], mx.inputs[2])
+        l.new(mx.outputs[0], mg.inputs[1]); l.new(g.outputs[0], mg.inputs[2]); l.new(mg.outputs[0], out.inputs[0])
+        mats.append(m)
+    shapes = []
+    for i in range(12):                                              # broad, cupped, with a rolled lip and a soft wave
+        q, w = np.meshgrid(np.linspace(-1, 1, 25), np.linspace(0, 1, 25), indexing="ij")
+        wide = 0.52 * np.sin(np.pi * np.clip(0.06 + 0.80 * w, 0, 1)) ** 0.62
+        dip = 0.055 * np.exp(-(q / 0.28) ** 2) * w ** 6
+        x, y = q * wide, w - 0.5 - dip - 0.05 * q ** 2 * w
+        cup, curl, ph = rng.uniform(0.30, 0.62), rng.uniform(0.10, 0.28), rng.uniform(0, 6)
+        z = cup * (x ** 2 + 0.55 * (y + 0.15) ** 2) - curl * np.clip(w - 0.80, 0, 1) ** 2 * 5 + 0.018 * np.sin(7 * q + ph) * w ** 2
+        v = np.stack([x, y, z], -1).reshape(-1, 3)
+        f = [(a * 25 + b, (a + 1) * 25 + b, (a + 1) * 25 + b + 1, a * 25 + b + 1) for a in range(24) for b in range(24)]
+        o = mesh("petal", v, f, mats[int(rng.choice(4, p=(0.34, 0.34, 0.18, 0.14)))])
+        shapes.append(o.data)
+        bpy.data.objects.remove(o)
+
+    def petal(x, y, z, size, rot):
+        o = bpy.data.objects.new("petal", shapes[int(rng.integers(12))])
+        bpy.context.scene.collection.objects.link(o)
+        o.location, o.scale, o.rotation_euler = (x, y, z), (size,) * 3, rot
+        return o
+    for _ in range(95):                                              # lying about, clear of the ring
+        y = rng.uniform(-45, 190)
+        x, size = rng.uniform(-1, 1) * (40 + 0.4 * max(0, y)), rng.uniform(9, 15)
+        if math.hypot(x, y) < 17 or (y < 0 and abs(x) < 11):
+            continue
+        petal(x, y, 0.3 + (rng.uniform(0, 1.6) if rng.random() < 0.4 else 0), size, (rng.uniform(-.18, .18), rng.uniform(-.18, .18), rng.uniform(0, 6.3)))
+    for i in range(20):                                              # and falling, each in its own slow spiral
+        y = rng.uniform(16, 120) if i % 7 else -34
+        x, z, size = rng.uniform(-1, 1) * (24 + 0.33 * max(0, y)) + (22 if y < 0 else 0), rng.uniform(8, 95), rng.uniform(9, 14)
+        rot, w, ph, drop = rng.uniform(0, 6.3, 3), rng.uniform(-1.6, 1.6, 3), rng.uniform(0, 6.3), rng.uniform(26, 40)
+        z = max(z, drop + 9)                                         # still in the air when the shot ends
+        o = petal(x, y, z, size, rot)
+        def fall(t, side, o=o, x=x, y=y, z=z, rot=rot, w=w, ph=ph, drop=drop):
+            o.location = (x + 6 * math.sin(2.6 * t * math.pi + ph), y, z - drop * t)
+            o.rotation_euler = tuple(rot + w * t + 0.35 * np.sin(2.6 * t * math.pi + ph))
+        clock(fall)
+    panel((-75, -20, 85), (0, 10, 0), 40, 40, 10, (1, 0.95, 0.90))
+    panel((70, 70, 60), (0, 10, 5), 30, 50, 11, (1, 0.85, 0.80))
+    return dict(ambient=(0.035, 0.022, 0.024), sink=0.0)
+
+
+def sunset():
+    LIVE["phase"], LIVE["wind"] = water((0.004, 0.003, 0.006), 0, 0.10, 13)
+    sky("sky", [(0.485, (0.95, 0.36, 0.10)), (0.515, (0.80, 0.27, 0.11)), (0.56, (0.36, 0.11, 0.12)), (0.63, (0.10, 0.045, 0.10)), (0.80, (0.018, 0.014, 0.045))], y=700, size=2200, clouds=0.12)
+    glow("warmth", (0, 640, 40), 760, [(0, (0.55, 0.24, 0.07)), (0.35, (0.16, 0.06, 0.02)), (1, (0, 0, 0))], True)
+    m, n, l, out = nodes("disc")
+    c, g = n.new("ShaderNodeTexCoord"), n.new("ShaderNodeVectorMath")
+    g.operation = "LENGTH"
+    l.new(c.outputs["Object"], g.inputs[0])
+    edge = ramp(n, l, math_node(n, l, "MULTIPLY", g.outputs["Value"], 2.0), [(0, (1, 1, 1)), (0.90, (0.9,) * 3), (1.0, (0, 0, 0))])
+    light_only(m, n, l, out, (1.0, 0.62, 0.26), math_node(n, l, "MULTIPLY", edge, 2.6))
+    o = prim("circle", m, radius=0.5, vertices=200, fill_type="NGON", location=(0, 600, 60), rotation=(math.radians(90), 0, 0))
+    o.scale = (96, 96, 1)
+    only_camera(o, True)
+
+    def sink(t, side):
+        o.location = (-600 * math.tan(math.radians(side)) * 0.85 + 34 - 10 * t, 600, 66 - 40 * t)
+    clock(sink)
+    return dict(ambient=(0.02, 0.01, 0.01), sink=1.6)
+
+
 def build(shot):
     LIVE.clear()
     scene = globals()[shot.split("-")[0]]()
@@ -460,7 +904,10 @@ def pose(shot, t, root, cam, aim, light, twinkle, sink):
         aim(cam, loc, look, lens, focus, 1)
         aperture(cam, blur)
 
-    def alive(side=0.0, high=False):
+    if world in SUITS and move in ("wide", "close"):
+        move = SUITS[world][move == "close"]
+
+    def alive(side=0.0):
         """Water, moon and leaves. The moon stays behind the ring when the camera goes round, only a little slower."""
         if world == "moon":
             LIVE["phase"].default_value = mix(0, 2 * math.pi * (4.5 if move in FAR else 3.5))
@@ -468,6 +915,9 @@ def pose(shot, t, root, cam, aim, light, twinkle, sink):
             x = -500 * math.tan(math.radians(side)) * 0.8
             LIVE["moon"].location = (x + (mix(-52, 6, glide) if move in FAR else mix(60, 20)), 500, mix(18, 96, glide) if move in FAR else 40)
             LIVE["halo"].location.x = LIVE["moon"].location.x
+        elif "phase" in LIVE:
+            LIVE["phase"].default_value = mix(0, 2 * math.pi * (4.5 if move in FAR else 3.5))
+            next(i for i in LIVE["wind"].inputs if i.identifier == "W").default_value = mix(0, 0.9)
         elif world == "marble":
             LIVE["pass"].location.x = -200
         elif world == "sun":
@@ -475,6 +925,8 @@ def pose(shot, t, root, cam, aim, light, twinkle, sink):
                 sway = math.radians(3.2) * math.sin(2 * math.pi * (0.75 * t + 0.27 * i))
                 o.rotation_euler = (face.to_quaternion() @ Euler((0, 0, roll + sway)).to_quaternion()).to_euler()
                 o.location = home + right * mix(-9, 9)
+        for f in LIVE.get("clock", ()):
+            f(t, side)
 
     twinkle(mix(-14, 14))
     close = move == "close"
